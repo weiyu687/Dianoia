@@ -12,7 +12,13 @@
 
 在编辑器的「画面预览」中选择背景主题和整课分镜。自动分镜让首尾页在演播室中出镜，正文页以课件全屏展示。可单独将某页改为演播室、全屏或画中画。画中画覆盖课件右下角，排版时可在画布确认遮挡。课件全屏只需声音，包含讲师的页面还需选定形象。
 
+「背景图」可上传一张 PNG 或 JPEG 应用到整课，最大 12 MB。图片居中裁切成 16:9。讲师可在出镜页拖动、从右下角缩放，或展开位置和尺寸控制做微调。位置和尺寸按页保存，也可恢复构图默认值。合成时裁切讲师画面以填满画框，保留照片自身的背景。
+
+在 PowerPoint 中保存只含目标页的副本，设置动画和放映计时，选择「文件 → 导出 → 创建视频」并使用录制的计时，然后在该页上传 H.264 MP4。单页上限 80 MB、120 秒。课件动画在课件区域按设置的起播秒数播放一次，播完保留最后一帧。成片使用项目口播，忽略动画素材内的音轨。整页时长按口播和动画完成时间中的较长者确定。画布中可播放素材，动画与口播的实际时间关系可用「试看本页」检查。普通 PPT/PPTX 仍可上传作静态课件。[PowerPoint 导出视频](https://support.microsoft.com/en-gb/powerpoint/turn-your-presentation-into-a-video) · [PowerPoint 录制放映计时](https://support.microsoft.com/en-us/powerpoint/training/record-a-slide-show-with-narration-and-slide-timings)
+
 「试看本页」用该页开头的口播生成最多 12 秒的独立短片。短片使用正式生产的主题、构图、音色和讲师引擎，适用于检查文字可读性、音量和口型，整课成片保留在下方。改动并保存后可重新提交试看。成片为 1920×1080、25 fps 的 H.264/AAC MP4，保留原课件比例。新导入课件按更高分辨率渲染，旧项目可重新导入源文件以获得清晰原图。
+
+上传动画 MP4 需要 `ffprobe`。将其加入 PATH，或设置 `DIANOIA_FFPROBE`。分镜和画布素材沿用现有项目数据。更新后重启 API 和数字课程 worker。
 
 服务器需要可绘制中文的系统字体。Windows 优先使用微软雅黑，Linux 可安装 Noto Sans CJK，也可用 `DIANOIA_COURSE_FONT` 指定字体文件。升级时 SQLite 由 API 和数字课程 worker 启动时迁移，PostgreSQL 在启动前执行 `python -m app.migrate`，迁移版本为 `20261126_05`。
 

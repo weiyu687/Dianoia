@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
 from typing import Literal
@@ -18,8 +19,9 @@ from .course_media import (
     preset_assets, sadtalker_command, save_upload, tts_command,
 )
 from .course_models import CourseAsset, CourseJob, CourseVoiceFolder, CourseVoiceSample, DigitalCourse
-from .course_studio import LAYOUTS, THEMES, StudioSettings, resolve_scene
+from .course_studio import LAYOUTS, THEMES, SlideAnimation, StudioAsset, StudioSettings, normalize_background, resolve_scene
 from .models import identifier, now
+from .presentation_media import probe_media
 
 router = APIRouter(prefix="/api/digital-courses", tags=["digital courses"])
 ACTIVE = ("queued", "running")
@@ -54,6 +56,17 @@ class FolderEdit(Name):
 
 def project_path(project_id):
     return ROOT / "projects" / project_id
+
+
+def studio_path(project_id, asset, suffix):
+    return project_path(project_id) / "studio" / (asset.id + suffix)
+
+
+def copy_snapshot(source, destination):
+    try:
+        destination.hardlink_to(source)
+    except OSError:
+        shutil.copyfile(source, destination)
 
 
 def job_path(project_id, job_id):
@@ -178,7 +191,7 @@ def list_projects(course_id: int, db: DB, user: Teacher):
 
 @router.get("/studio-presets")
 def studio_presets(user: Teacher):
-    return {"themes": THEMES, "layouts": LAYOUTS}
+    return {"themes": THEMES, "layouts": LAYOUTS, "editable_layers": True}
 
 
 @router.post("", status_code=201)
@@ -354,11 +367,15 @@ def edit_project(project_id: str, data: CourseEdit, db: DB, user: Teacher):
     if data.voice and data.voice != row.voice:
         asset_option(db, user, data.voice, "voice")
     slides = [slide | {"script": text.strip()} for slide, text in zip(row.slides, data.scripts)]
-    if data.studio and len(data.studio.pages) > len(slides):
-        raise HTTPException(422, "分镜设置超过课件页数")
-    studio = data.studio.model_dump() if data.studio else row.studio
+    studio = StudioSettings.model_validate(row.studio)
+    if data.studio:
+        edited = data.studio
+        if (len(edited.pages) > len(slides)
+                or any(page > len(slides) for page in (*edited.presenter, *edited.animation_cues))):
+            raise HTTPException(422, "分镜设置超过课件页数")
+        studio = edited.model_copy(update={"background": studio.background, "animations": studio.animations})
     update_project(db, row, data.revision, title=data.title.strip(), slides=slides,
-                   avatar=data.avatar, voice=data.voice, studio=studio, revision=data.revision + 1)
+                   avatar=data.avatar, voice=data.voice, studio=studio.model_dump(mode="json"), revision=data.revision + 1)
     db.commit()
     return project_view(db, row)
 
@@ -381,6 +398,91 @@ def get_page(project_id: str, page: int, db: DB, user: Teacher):
     return FileResponse(project_path(row.id) / f"page-{page}.png", media_type="image/png")
 
 
+def select_studio_layer(row, layer):
+    settings = StudioSettings.model_validate(row.studio)
+    if layer == "background":
+        return settings, None, settings.background, ".png"
+    if not layer.isascii() or not layer.isdecimal() or len(layer) > 2 or not 1 <= int(layer) <= len(row.slides):
+        raise HTTPException(404, "课件页不存在")
+    page = int(layer)
+    return settings, page, settings.animations.get(page), ".mp4"
+
+
+def save_studio_layers(db, row, revision, settings):
+    update_project(db, row, revision, studio=settings.model_dump(mode="json"), revision=revision + 1)
+    db.commit()
+
+
+@router.put("/{project_id}/studio/layers/{layer}")
+def upload_studio_layer(project_id: str, layer: str, db: DB, user: Teacher,
+                        revision: int = Form(ge=1), file: UploadFile = File()):
+    row = find_project(db, user, project_id)
+    settings, page, previous, suffix = select_studio_layer(row, layer)
+    if row.revision != revision:
+        raise HTTPException(409, "数字课程已更新，请刷新后重试")
+    if (job := current_job(db, row)) and job.status in ACTIVE:
+        raise HTTPException(409, "当前项目有任务正在处理")
+    original = Path((file.filename or "").replace("\\", "/")).name
+    name = "".join(character for character in original if character.isprintable())[:160]
+    asset = StudioAsset(id=identifier(), name=name or ("自定义背景" if page is None else "课件动画"))
+    destination = studio_path(row.id, asset, suffix)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(".upload")
+    try:
+        save_upload(file.file, temporary, (12 if page is None else 80) * MB)
+        if page is None:
+            normalize_background(temporary, destination)
+            settings.background = asset
+        else:
+            with temporary.open("rb") as handle:
+                if handle.read(8)[4:] != b"ftyp":
+                    raise HTTPException(422, "请选择 PowerPoint 导出的 MP4")
+            duration, _, _ = probe_media(temporary, "video")
+            if not 100 <= duration <= 120000:
+                raise HTTPException(422, "课件动画须在 0.1 至 120 秒内")
+            settings.animations[page] = SlideAnimation(**asset.model_dump(), duration_ms=duration)
+            temporary.replace(destination)
+        save_studio_layers(db, row, revision, settings)
+    except (CourseMediaError, OSError, ValueError, Image.DecompressionBombError) as error:
+        destination.unlink(missing_ok=True)
+        message = str(error) if isinstance(error, CourseMediaError) else "无法读取画布素材，请检查文件格式"
+        raise HTTPException(422, message) from error
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        temporary.unlink(missing_ok=True)
+    if previous:
+        with suppress(OSError):
+            studio_path(row.id, previous, suffix).unlink(missing_ok=True)
+    return project_view(db, row)
+
+
+@router.get("/{project_id}/studio/layers/{layer}")
+def read_studio_layer(project_id: str, layer: str, db: DB, user: Teacher):
+    row = find_project(db, user, project_id)
+    _, _, asset, suffix = select_studio_layer(row, layer)
+    if not asset or not (filename := studio_path(row.id, asset, suffix)).is_file():
+        raise HTTPException(404, "画布素材不存在")
+    return FileResponse(filename, media_type="image/png" if suffix == ".png" else "video/mp4")
+
+
+@router.delete("/{project_id}/studio/layers/{layer}")
+def remove_studio_layer(project_id: str, layer: str, revision: int, db: DB, user: Teacher):
+    row = find_project(db, user, project_id)
+    settings, page, asset, suffix = select_studio_layer(row, layer)
+    if page is None:
+        settings.background = None
+    else:
+        settings.animations.pop(page, None)
+        settings.animation_cues.pop(page, None)
+    save_studio_layers(db, row, revision, settings)
+    if asset:
+        with suppress(OSError):
+            studio_path(row.id, asset, suffix).unlink(missing_ok=True)
+    return project_view(db, row)
+
+
 @router.post("/{project_id}/jobs", status_code=202)
 def start_job(project_id: str, data: StartJob, db: DB, user: Teacher):
     row = find_project(db, user, project_id)
@@ -388,7 +490,7 @@ def start_job(project_id: str, data: StartJob, db: DB, user: Teacher):
         i for i, slide in enumerate(row.slides) if data.replace_existing or not slide["script"]
     ]
     spec = {"revision": data.revision}
-    avatar = None
+    avatar = studio = None
     folder = job_path(row.id, identifier())
     if data.kind == "scripts":
         if not indexes or any(index >= len(row.slides) for index in indexes):
@@ -408,7 +510,7 @@ def start_job(project_id: str, data: StartJob, db: DB, user: Teacher):
                 if not row.avatar:
                     raise HTTPException(422, "包含讲师出镜的页面需要选择讲师形象")
                 avatar = asset_option(db, user, row.avatar, "avatar")
-            spec.update(studio=studio.model_dump(), title=row.title, total_pages=len(row.slides))
+            spec.update(studio=studio.model_dump(mode="json"), title=row.title, total_pages=len(row.slides))
         voice = asset_option(db, user, row.voice, "voice")
         try:
             tts_command(voice.get("preset"))
@@ -427,6 +529,13 @@ def start_job(project_id: str, data: StartJob, db: DB, user: Teacher):
                 shutil.copyfile(avatar["path"], folder / "avatar.png")
             if not spec["preset"]:
                 shutil.copyfile(voice["path"], folder / "voice.wav")
+            if studio is not None:
+                if studio.background:
+                    copy_snapshot(studio_path(row.id, studio.background, ".png"), folder / "studio-background.png")
+                for index in page_indexes:
+                    page = index + 1
+                    if animation := studio.animations.get(page):
+                        copy_snapshot(studio_path(row.id, animation, ".mp4"), folder / f"studio-slide-{page}.mp4")
         job = CourseJob(id=folder.name, project_id=row.id, kind=data.kind, input=spec,
                         total=len(indexes) if data.kind == "scripts" else len(scripts))
         db.add(job)

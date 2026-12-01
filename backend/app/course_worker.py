@@ -203,9 +203,12 @@ def make_video(job_id, project_id, spec, *, preview=False):
 
             avatar = animate_avatar(page, audio, heartbeat, update_render)
         progress(job_id, stage=f"第 {number} 页 · 合成课件画面")
+        background = folder / "studio-background.png" if settings.background else None
+        animation = folder / f"studio-slide-{number}.mp4" if number in settings.animations else None
         segment = compose_scene(
             page, project_path(project_id) / f"page-{number}.png", avatar, audio, heartbeat,
             settings=settings, title=spec.get("title", "数字课程"), index=index, total=total,
+            background=background, animation=animation, preview=preview,
         )
         segments.append(segment.relative_to(folder).as_posix())
         progress(job_id, completed=index - first + 1)

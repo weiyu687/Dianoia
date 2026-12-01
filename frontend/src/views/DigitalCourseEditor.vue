@@ -15,6 +15,8 @@ const folders = ref([])
 const studioPresets = ref(null)
 const studioLoading = ref(false)
 const studioError = ref('')
+const stage = ref(null)
+let dragging = null
 const materialKind = ref('avatar')
 const materialSource = ref('official')
 const index = ref(0)
@@ -37,6 +39,7 @@ const readablePages = computed(() => project.value?.slides.some(readable))
 const missingPages = computed(() => project.value?.slides.some((page) => readable(page) && !page.script.trim()))
 const chosenAvatar = computed(() => assets.value.find((asset) => asset.id === project.value?.avatar))
 const studioAvailable = computed(() => !!project.value?.studio && !!studioPresets.value)
+const editableLayers = computed(() => studioAvailable.value && studioPresets.value.editable_layers)
 const selectedTheme = computed(() => studioPresets.value?.themes[project.value?.studio?.theme])
 const pageScene = computed(() => project.value?.studio?.pages[index.value] || 'auto')
 function sceneKey(i) {
@@ -48,6 +51,17 @@ function sceneKey(i) {
   return i === 0 || i === project.value.page_count - 1 ? 'studio' : 'focus'
 }
 const scene = computed(() => studioAvailable.value ? studioPresets.value.layouts[sceneKey(index.value)] : null)
+const pageNumber = computed(() => index.value + 1)
+const background = computed(() => project.value?.studio?.background)
+const animation = computed(() => project.value?.studio?.animations?.[pageNumber.value])
+const animationCue = computed(() => project.value?.studio?.animation_cues?.[pageNumber.value] ?? 0)
+const CANVAS_WIDTH = 1920
+const CANVAS_HEIGHT = 1080
+const presenterRect = computed(() => {
+  if (!scene.value?.avatar) return null
+  const [x, y, width, height] = scene.value.avatar
+  return project.value.studio.presenter?.[pageNumber.value] ?? { x, y, width, height }
+})
 const hasPresenterScenes = computed(() => project.value?.slides.some((_, i) => sceneKey(i) !== 'focus'))
 const sceneStyle = computed(() => {
   const theme = selectedTheme.value
@@ -85,6 +99,84 @@ const audio = '/api' + path + '/audio'
 const videoPreview = '/api' + path + '/preview-video'
 const preview = (id) => '/api' + workspace + '/assets/' + id + '/preview'
 const slideImage = (i) => '/api' + path + '/pages/' + (i + 1)
+const layerPath = (layer) => path + '/studio/layers/' + layer
+const layerSource = (layer, asset) => '/api' + layerPath(layer) + '?v=' + asset.id
+
+function setPresenter(changes) {
+  if (!editableLayers.value || !presenterRect.value || locked.value) return
+  const rect = { ...presenterRect.value, ...changes }
+  project.value.studio.presenter ??= {}
+  project.value.studio.presenter[pageNumber.value] = rect
+  changed.value = true
+}
+
+function resetPresenter() {
+  delete project.value.studio.presenter[pageNumber.value]
+  changed.value = true
+}
+
+function beginDrag(event, resize = false) {
+  if (!editableLayers.value || locked.value || !presenterRect.value || event.button !== 0) return
+  if (!resize && event.target.closest('button')) return
+  const bounds = stage.value.getBoundingClientRect()
+  dragging = { id: event.pointerId, startX: event.clientX, startY: event.clientY, bounds, resize,
+    page: pageNumber.value, rect: { ...presenterRect.value } }
+  event.currentTarget.setPointerCapture(event.pointerId)
+  event.preventDefault()
+}
+
+function moveDrag(event) {
+  if (!dragging || dragging.id !== event.pointerId || dragging.page !== pageNumber.value) return
+  const { startX, startY, bounds, rect, resize } = dragging
+  const dx = Math.round((event.clientX - startX) * CANVAS_WIDTH / bounds.width / 2) * 2
+  const dy = Math.round((event.clientY - startY) * CANVAS_HEIGHT / bounds.height / 2) * 2
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
+  if (resize) {
+    setPresenter({ width: clamp(rect.width + dx, 120, CANVAS_WIDTH - rect.x),
+      height: clamp(rect.height + dy, 120, CANVAS_HEIGHT - rect.y) })
+  } else {
+    setPresenter({ x: clamp(rect.x + dx, 0, CANVAS_WIDTH - rect.width),
+      y: clamp(rect.y + dy, 0, CANVAS_HEIGHT - rect.height) })
+  }
+}
+
+function endDrag(event) {
+  if (dragging?.id === event.pointerId) dragging = null
+}
+
+function setAnimationCue(value) {
+  project.value.studio.animation_cues ??= {}
+  project.value.studio.animation_cues[pageNumber.value] = Number(value)
+  changed.value = true
+}
+
+async function changeLayer(layer, file = null) {
+  if (locked.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await save()
+    const revision = project.value.revision
+    if (file) {
+      const body = new FormData()
+      body.set('revision', String(revision))
+      body.set('file', file)
+      receive(await api(layerPath(layer), { method: 'PUT', body }))
+    } else {
+      receive(await api(layerPath(layer) + '?revision=' + revision, { method: 'DELETE' }))
+    }
+  } catch (failure) {
+    error.value = failure.message
+  } finally {
+    busy.value = false
+  }
+}
+
+function pickLayer(event, layer) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (file) changeLayer(layer, file)
+}
 
 function receive(value) {
   project.value = value
@@ -222,14 +314,22 @@ async function remove() {
         <div class="digital-center">
           <section class="digital-preview" aria-label="课件预览">
             <div class="digital-stage-bar"><strong>画面预览</strong><small v-if="scene">{{ scene.name }} · 16:9 · 1080p</small></div>
-            <div v-if="scene" class="digital-slide-frame" :style="sceneStyle">
+            <div v-if="scene" ref="stage" class="digital-slide-frame" :class="{ 'has-custom-background': background }" :style="sceneStyle">
+              <img v-if="background" class="digital-stage-background" :src="layerSource('background', background)" alt="">
               <div class="digital-stage-caption"><span>{{ project.title }}</span><span>{{ String(index + 1).padStart(2, '0') }} / {{ String(project.page_count).padStart(2, '0') }}</span></div>
               <div class="digital-stage-deck" :style="placement(scene.slide)">
-                <img :src="slideImage(index)" :alt="'第 ' + (index + 1) + ' 页课件预览'">
+                <video v-if="animation" :key="animation.id" :src="layerSource(pageNumber, animation)" :poster="slideImage(index)"
+                  controls muted playsinline preload="metadata" aria-label="本页课件动画素材" />
+                <img v-else :src="slideImage(index)" :alt="'第 ' + (index + 1) + ' 页课件预览'">
               </div>
-              <div v-if="scene.avatar" class="digital-stage-avatar" :style="placement(scene.avatar)">
-                <img v-if="chosenAvatar" :src="preview(chosenAvatar.id)" :alt="chosenAvatar.name">
+              <div v-if="presenterRect" class="digital-stage-avatar" :class="{ movable: editableLayers && !locked }"
+                :style="placement([presenterRect.x, presenterRect.y, presenterRect.width, presenterRect.height])"
+                @pointerdown="beginDrag($event)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"
+                @lostpointercapture="endDrag">
+                <img v-if="chosenAvatar" :src="preview(chosenAvatar.id)" :alt="chosenAvatar.name" draggable="false">
                 <button v-else class="button subtle" @click="materialKind = 'avatar'"><UserRound :size="18" /> 选择讲师</button>
+                <span v-if="editableLayers && !locked" class="digital-resize-handle" aria-hidden="true"
+                  @pointerdown.stop="beginDrag($event, true)"></span>
               </div>
             </div>
             <img v-else class="digital-source-preview" :src="slideImage(index)" :alt="'第 ' + (index + 1) + ' 页课件预览'">
@@ -245,6 +345,48 @@ async function remove() {
                 <option value="auto">继承整课设置</option>
                 <option v-for="(item, key) in studioPresets.layouts" :key="key" :value="key">{{ item.name }}</option>
               </select></label>
+            </div>
+            <div v-if="editableLayers" class="digital-layer-tools">
+              <section class="digital-layer-panel">
+                <h3>背景图</h3>
+                <div class="actions">
+                  <label class="button secondary digital-layer-upload">
+                    {{ background ? '更换背景' : '上传背景' }}
+                    <input type="file" accept="image/png,image/jpeg" aria-label="上传背景图" :disabled="locked" @change="pickLayer($event, 'background')">
+                  </label>
+                  <button v-if="background" class="button subtle" type="button" :disabled="locked" @click="changeLayer('background')">移除</button>
+                </div>
+                <small>{{ background?.name || 'PNG / JPEG，最大 12 MB' }}</small>
+              </section>
+              <section class="digital-layer-panel">
+                <h3>本页课件动画</h3>
+                <div class="actions">
+                  <label class="button secondary digital-layer-upload">
+                    {{ animation ? '更换动画' : '上传 MP4' }}
+                    <input type="file" accept="video/mp4,.mp4" aria-label="上传本页动画 MP4" :disabled="locked" @change="pickLayer($event, pageNumber)">
+                  </label>
+                  <button v-if="animation" class="button subtle" type="button" :disabled="locked" @click="changeLayer(pageNumber)">移除</button>
+                </div>
+                <small>{{ animation ? animation.name + ' · ' + (animation.duration_ms / 1000).toFixed(1) + ' 秒' : '上传 PowerPoint 导出的单页视频，最大 80 MB / 120 秒' }}</small>
+                <label v-if="animation">本页开始后 {{ animationCue }} 秒播放
+                  <input type="range" min="0" max="60" :value="animationCue" :disabled="locked" @input="setAnimationCue($event.target.value)">
+                </label>
+              </section>
+              <details v-if="presenterRect" class="digital-layer-panel digital-presenter-controls">
+                <summary>本页讲师位置与尺寸</summary>
+                <small>可拖动讲师，或拉动右下角调整画框。</small>
+                <div class="digital-presenter-ranges">
+                  <label>横向位置<input type="range" aria-label="讲师横向位置" min="0" :max="CANVAS_WIDTH - presenterRect.width" step="2"
+                    :value="presenterRect.x" :disabled="locked" @input="setPresenter({ x: Number($event.target.value) })"></label>
+                  <label>纵向位置<input type="range" aria-label="讲师纵向位置" min="0" :max="CANVAS_HEIGHT - presenterRect.height" step="2"
+                    :value="presenterRect.y" :disabled="locked" @input="setPresenter({ y: Number($event.target.value) })"></label>
+                  <label>宽度<input type="range" aria-label="讲师画框宽度" min="120" :max="CANVAS_WIDTH - presenterRect.x" step="2"
+                    :value="presenterRect.width" :disabled="locked" @input="setPresenter({ width: Number($event.target.value) })"></label>
+                  <label>高度<input type="range" aria-label="讲师画框高度" min="120" :max="CANVAS_HEIGHT - presenterRect.y" step="2"
+                    :value="presenterRect.height" :disabled="locked" @input="setPresenter({ height: Number($event.target.value) })"></label>
+                </div>
+                <button class="button subtle" type="button" :disabled="locked || !project.studio.presenter?.[pageNumber]" @click="resetPresenter">恢复默认位置</button>
+              </details>
             </div>
             <p v-if="studioError" class="muted" role="status">
               {{ studioError }} <button type="button" class="button subtle" @click="loadStudio">重试</button>

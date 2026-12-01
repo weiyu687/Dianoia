@@ -8,7 +8,7 @@ from sys import byteorder
 from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .course_media import audio_seconds, executable, run
 
@@ -17,10 +17,44 @@ CANVAS = (1920, 1080)
 Scene = Literal["auto", "studio", "focus", "pip"]
 
 
+class PresenterRect(BaseModel):
+    x: int = Field(ge=0, multiple_of=2)
+    y: int = Field(ge=0, multiple_of=2)
+    width: int = Field(ge=120, multiple_of=2)
+    height: int = Field(ge=120, multiple_of=2)
+
+    @model_validator(mode="after")
+    def inside_canvas(self):
+        if self.x + self.width > CANVAS[0] or self.y + self.height > CANVAS[1]:
+            raise ValueError("讲师画框必须在视频画布内")
+        return self
+
+
+class StudioAsset(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str = Field(max_length=160)
+
+
+class SlideAnimation(StudioAsset):
+    duration_ms: int = Field(ge=100, le=120000)
+
+
 class StudioSettings(BaseModel):
     theme: Literal["navy", "paper", "chalk"] = "navy"
     layout: Scene = "auto"
     pages: list[Scene] = Field(default_factory=list, max_length=40)
+    presenter: dict[int, PresenterRect] = Field(default_factory=dict, max_length=40)
+    background: StudioAsset | None = None
+    animations: dict[int, SlideAnimation] = Field(default_factory=dict, max_length=40)
+    animation_cues: dict[int, int] = Field(default_factory=dict, max_length=40)
+
+    @model_validator(mode="after")
+    def validate_pages(self):
+        if any(not 1 <= page <= 40 for entry in (self.presenter, self.animations, self.animation_cues) for page in entry):
+            raise ValueError("无效的分镜页码")
+        if any(not 0 <= delay <= 60 for delay in self.animation_cues.values()):
+            raise ValueError("动画起播时间须在 0 至 60 秒内")
+        return self
 
 
 THEMES = {
@@ -46,7 +80,11 @@ def resolve_scene(settings, index, total):
         chosen = settings.layout
     if chosen == "auto":
         chosen = "studio" if index in {0, total - 1} else "focus"
-    return LAYOUTS[chosen]
+    scene = LAYOUTS[chosen]
+    rect = settings.presenter.get(index + 1)
+    if rect and scene["avatar"]:
+        return scene | {"avatar": (rect.x, rect.y, rect.width, rect.height)}
+    return scene
 
 
 def studio_font(size):
@@ -71,10 +109,23 @@ def trim_title(draw, title, font, width):
     return title + "…"
 
 
-def scene_background(image_path, slide, scene, theme, title, index, total):
-    image = Image.linear_gradient("L").resize(CANVAS)
-    image = ImageOps.colorize(image, theme["top"], theme["bottom"])
+def normalize_background(source, destination):
+    with Image.open(source, formats=["PNG", "JPEG"]) as image:
+        if image.width * image.height > 25_000_000:
+            raise ValueError("背景图像素过多")
+        background = ImageOps.exif_transpose(image).convert("RGB")
+        ImageOps.fit(background, CANVAS, Image.Resampling.LANCZOS).save(destination, "PNG")
+
+
+def scene_background(image_path, slide, scene, theme, title, index, total, *, background=None, animated=False):
+    if background is None:
+        image = ImageOps.colorize(Image.linear_gradient("L").resize(CANVAS), theme["top"], theme["bottom"])
+    else:
+        with Image.open(background) as source:
+            image = ImageOps.fit(source.convert("RGB"), CANVAS, Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(image)
+    if background is not None:
+        draw.rectangle((0, 0, 1919, 86), fill=theme["matte"])
     draw.rectangle((0, 0, 1919, 5), fill=theme["accent"])
     draw.line((54, 85, 1866, 85), fill=theme["frame"], width=2)
     label = studio_font(33)
@@ -83,12 +134,13 @@ def scene_background(image_path, slide, scene, theme, title, index, total):
     left, top, width, height = scene["slide"]
     draw.rounded_rectangle((left - 8, top - 8, left + width + 8, top + height + 8), 14, fill=theme["frame"])
     draw.rectangle((left, top, left + width - 1, top + height - 1), fill=theme["matte"])
-    with Image.open(slide) as source:
-        content = ImageOps.contain(source.convert("RGB"), (width, height), Image.Resampling.LANCZOS)
-    image.paste(content, (left + (width - content.width) // 2, top + (height - content.height) // 2))
+    if not animated:
+        with Image.open(slide) as source:
+            content = ImageOps.contain(source.convert("RGB"), (width, height), Image.Resampling.LANCZOS)
+        image.paste(content, (left + (width - content.width) // 2, top + (height - content.height) // 2))
     if scene["avatar"]:
         x, y, w, h = scene["avatar"]
-        draw.rounded_rectangle((x - 8, y - 8, x + w + 8, y + h + 8), 14, fill=theme["frame"])
+        draw.rounded_rectangle((x - 8, y - 8, x + w + 8, y + h + 8), 14, outline=theme["frame"], width=8)
     image.save(image_path)
 
 
@@ -104,25 +156,54 @@ def can_normalize_audio(filename):
     return False
 
 
-def compose_scene(folder, image, avatar, audio, heartbeat, *, settings, title, index, total):
+def compose_scene(folder, image, avatar, audio, heartbeat, *, settings, title, index, total,
+                  background=None, animation=None, preview=False):
     scene = resolve_scene(settings, index, total)
     theme = THEMES[settings.theme]
     backdrop = folder / "scene.png"
-    scene_background(backdrop, image, scene, theme, title, index, total)
+    scene_background(backdrop, image, scene, theme, title, index, total, background=background, animated=bool(animation))
     output = folder / "segment.mp4"
     args = [executable("ffmpeg"), "-hide_banner", "-loglevel", "error", "-loop", "1", "-framerate", "25", "-i", str(backdrop)]
+    layers = []
+    video = "0:v"
+    next_input = 1
+    duration = audio_seconds(audio)
+    if animation:
+        x, y, w, h = scene["slide"]
+        delay = settings.animation_cues.get(index + 1, 0)
+        duration = max(duration, settings.animations[index + 1].duration_ms / 1000 + delay)
+        args += ["-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
+                 "-i", str(animation)]
+        layers += [
+            f"[{next_input}:v]fps=25,scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={theme['matte']},setsar=1,"
+            f"tpad=start_mode=clone:start_duration={delay}[slides];"
+            f"[{video}][slides]overlay={x}:{y}:eof_action=repeat[stage]",
+        ]
+        video = "stage"
+        next_input += 1
     if avatar:
         x, y, w, h = scene["avatar"]
-        args += ["-i", str(avatar), "-i", str(audio), "-filter_complex_threads", "1", "-filter_complex",
-                 f"[1:v]fps=25,scale={w}:{h}:force_original_aspect_ratio=increase:force_divisible_by=2,"
-                 f"crop={w}:{h}:(iw-ow)/2:(ih-oh)/3,setsar=1[portrait];"
-                 f"[0:v][portrait]overlay={x}:{y}:eof_action=repeat,format=yuv420p[video]",
-                 "-map", "[video]", "-map", "2:a:0"]
-    else:
-        args += ["-i", str(audio), "-map", "0:v:0", "-map", "1:a:0", "-vf", "format=yuv420p"]
+        args += ["-i", str(avatar)]
+        layers += [
+            f"[{next_input}:v]fps=25,scale={w}:{h}:force_original_aspect_ratio=increase:force_divisible_by=2,"
+            f"crop={w}:{h}:(iw-ow)/2:(ih-oh)/3,setsar=1[portrait];"
+            f"[{video}][portrait]overlay={x}:{y}:eof_action=repeat[with_presenter]",
+        ]
+        video = "with_presenter"
+        next_input += 1
+    args += ["-i", str(audio), "-filter_complex_threads", "1", "-filter_complex",
+             ";".join([*layers, f"[{video}]format=yuv420p[video]"]), "-map", "[video]", "-map", f"{next_input}:a:0"]
+    audio_filters = []
     if can_normalize_audio(audio):
-        args += ["-af", "loudnorm=I=-18:TP=-2:LRA=7"]
-    args += ["-t", f"{audio_seconds(audio):.3f}", "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+        audio_filters.append("loudnorm=I=-18:TP=-2:LRA=7")
+    if animation:
+        audio_filters.append("apad")
+    if audio_filters:
+        args += ["-af", ",".join(audio_filters)]
+    if preview:
+        duration = min(duration, 12)
+    args += ["-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "fast", "-crf", "19",
              "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "1",
              "-movflags", "+faststart", str(output)]
     run(args, timeout=600, heartbeat=heartbeat)

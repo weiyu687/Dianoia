@@ -156,6 +156,12 @@ Alembic 基线兼容已有本地表，不重建或清空现有业务数据；本
 
 半身和全身动作属于独立引擎选型。用教师半身视频和 MuseTalk 1.5 做口型重配，可沿用原片手势。核心权重 3.4 GB，加推理依赖预计约 4.4–5 GB。官方在 Windows 4 GB RTX 3050 Ti Laptop 上用半精度处理 8 秒约 5 分钟。本机未实测。EchoMimicV2 可生成半身动作，官方权重仓库约 11.2 GB，另有模型依赖。官方验证设备含 16 GB V100，A100 上加速版约 50 秒处理 120 帧。本机为 RTX 4070 SUPER 12 GB，负责人确认先验收分镜样片，暂缓下载新权重。[MuseTalk 官方运行说明](https://github.com/TMElyralab/MuseTalk) · [MuseTalk 1.5 权重](https://huggingface.co/TMElyralab/MuseTalk/blob/main/musetalkV15/unet.pth) · [EchoMimicV2 官方运行说明](https://github.com/antgroup/echomimic_v2) · [EchoMimicV2 权重](https://huggingface.co/BadToBest/EchoMimicV2/tree/main)
 
+### 2026-12-01｜数字课程画布与课件动画
+
+扩展现有 Vue 分镜编辑器、分镜 JSON 和 FFmpeg/Pillow 合成。背景使用教师上传的 PNG/JPEG。课件动画采用 PowerPoint 预先导出的逐页 MP4，并作为画面中的课件图层。逐页保存讲师位置、尺寸和动画起播秒数。正式输出按口播和动画中较长的一项确定页时长，动画播放一次后保持最后一帧。相比服务器上自动打开 Office 或逐一重建 PPTX 动画，预导出便于保留原有动画顺序和节奏，对 Windows Office 无服务端依赖。项目和任务分别保存配置与素材引用快照。[PowerPoint 导出视频](https://support.microsoft.com/en-gb/powerpoint/turn-your-presentation-into-a-video) · [课灵](https://www.kolinkai.cn/) · [FFmpeg 滤镜](https://ffmpeg.org/ffmpeg-filters.html)
+
+预制动作库待独立选型确认。建议从固定机位预录或离线一次性生成的动作片段开始。LLM 根据讲稿提出动作 ID 与句子位置，后端用最终口播定时和过渡约束生成可校对时间线。拼接可由 FFmpeg 在 CPU 执行。若讲话时插入动作视频，需要连续口型驱动或避免展示发音口型。2D 真人片段需要中立姿态、多角度约束与背景统一。3D 骨骼片段可用成熟的 Montage 混合。TANGO 以音频和动作特征检索参考视频，再补帧平滑拼接，研究实现仍包含扩散网络。Synthesia 的手势与脚本触发提供交互参考，公开文档未披露专有渲染实现。[Synthesia 脚本](https://docs.synthesia.io/docs/script) · [Unreal Animation Montage](https://dev.epicgames.com/documentation/unreal-engine/animation-montage-in-unreal-engine) · [TANGO，ICLR 2025](https://proceedings.iclr.cc/paper_files/paper/2025/file/81a0a519bf7ef7757ff46df2065e7051-Paper-Conference.pdf)
+
 ## 待验证和待选型
 
 - 资料向量检索的候选为 PostgreSQL + pgvector 与 Qwen3-Embedding。以真实中文课程样本比较证据召回、章节切分与引用页码后再确认。

@@ -44,19 +44,39 @@
 .digital-source-preview { display:block; width:min(100%,960px); max-height:60vh; object-fit:contain; margin:0 auto; background:#172537; border-radius:7px; }
 .digital-slide-frame { position:relative; container-type:inline-size; width:min(100%,960px); margin:0 auto; aspect-ratio:16/9;
   min-width:0; overflow:hidden; border-radius:7px; background:linear-gradient(var(--stage-top),var(--stage-bottom)); color:var(--stage-ink); }
-.digital-slide-frame::before { content:''; position:absolute; inset:0 0 auto; height:.55%; background:var(--stage-accent); }
+.digital-slide-frame::before { content:''; position:absolute; inset:0 0 auto; height:.55%; background:var(--stage-accent); z-index:1; pointer-events:none; }
+.digital-stage-background { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .digital-stage-caption { position:absolute; inset:1.8% 2.8% auto; height:6.2%; display:flex; justify-content:space-between;
   align-items:start; gap:4%; border-bottom:1px solid var(--stage-frame); font-size:1.7cqw; }
+.has-custom-background .digital-stage-caption::before { content:''; position:absolute; inset:-1.8cqw -3cqw 0; background:var(--stage-matte); z-index:-1; }
+.has-custom-background .digital-stage-caption { isolation:isolate; }
 .digital-stage-caption span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .digital-stage-caption span:last-child { color:var(--stage-accent); white-space:nowrap; }
 .digital-stage-deck, .digital-stage-avatar { position:absolute; min-width:0; min-height:0; display:grid; place-items:center;
   background:var(--stage-matte); box-shadow:0 0 0 .42cqw var(--stage-frame); }
 .digital-stage-avatar .button { color:#eef4ff; font-size:clamp(9px,1.1vw,14px); padding:4px; flex-wrap:wrap; }
-.digital-stage-deck img, .digital-stage-avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.digital-stage-deck img, .digital-stage-deck video, .digital-stage-avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
 .digital-stage-avatar img { object-fit:cover; object-position:50% 33.333%; }
+.digital-stage-avatar { z-index:2; }
+.digital-stage-avatar.movable { cursor:move; touch-action:none; user-select:none; }
+.digital-resize-handle { position:absolute; inset:auto 0 0 auto; width:17px; height:17px; cursor:nwse-resize;
+  background:linear-gradient(135deg, transparent 50%, var(--stage-accent) 50%); }
 .digital-scene-controls { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
 .digital-scene-controls label { color:var(--muted); font-size:12px; }
 .digital-scene-controls select { color:var(--text); }
+.digital-layer-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.digital-layer-panel { min-width:0; display:grid; align-content:start; gap:7px; padding:10px;
+  border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.digital-layer-panel small { color:var(--muted); overflow-wrap:anywhere; }
+.digital-layer-panel label { color:var(--muted); font-size:12px; }
+.digital-layer-panel .digital-layer-upload { position:relative; display:inline-flex; color:var(--text); overflow:hidden; cursor:pointer; }
+.digital-layer-upload:focus-within { outline:2px solid var(--accent); }
+.digital-layer-upload input[type="file"] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.digital-layer-upload:has(:disabled) { opacity:.55; cursor:not-allowed; }
+.digital-presenter-controls { grid-column:1/-1; }
+.digital-presenter-controls > :not(summary) { margin-top:8px; }
+.digital-presenter-ranges { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
+.digital-layer-panel input[type="range"] { width:100%; border:0; background:none; padding:0; accent-color:var(--accent); }
 .digital-short-preview { width:100%; max-height:440px; background:#111; border-radius:7px; }
 .digital-page-nav { display:flex; align-items:center; justify-content:center; gap:10px; }
 .digital-script { display:grid; align-content:start; gap:10px; padding:14px; min-width:0; border-top:1px solid var(--line); }
@@ -95,4 +115,5 @@
   .digital-page { flex-basis:100px; }
   .digital-editor .page-heading { align-items:stretch; }
   .digital-scene-controls { grid-template-columns:1fr; }
+  .digital-layer-tools { grid-template-columns:1fr; }
 }
