@@ -8,6 +8,7 @@
 .digital-project small, .digital-asset small { display:block; color:var(--muted); }
 .digital-asset { display:grid; gap:10px; padding:12px; align-content:start; }
 .digital-asset img { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:10px; }
+.digital-asset img.is-cutout { object-fit:contain; background:var(--raised); }
 .digital-asset audio, .digital-cast-options audio { width:100%; }
 .digital-asset p { margin:0; overflow-wrap:anywhere; }
 .digital-form { display:grid; gap:14px; }
@@ -58,6 +59,8 @@
 .digital-stage-deck img, .digital-stage-deck video, .digital-stage-avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
 .digital-stage-avatar img { object-fit:cover; object-position:50% 33.333%; }
 .digital-stage-avatar { z-index:2; }
+.digital-stage-avatar.is-cutout { background:transparent; box-shadow:none; }
+.digital-stage-avatar.is-cutout img { object-fit:contain; object-position:center bottom; }
 .digital-stage-avatar.movable { cursor:move; touch-action:none; user-select:none; }
 .digital-resize-handle { position:absolute; inset:auto 0 0 auto; width:17px; height:17px; cursor:nwse-resize;
   background:linear-gradient(135deg, transparent 50%, var(--stage-accent) 50%); }
@@ -74,6 +77,8 @@
 .digital-layer-upload input[type="file"] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .digital-layer-upload:has(:disabled) { opacity:.55; cursor:not-allowed; }
 .digital-presenter-controls { grid-column:1/-1; }
+.digital-gesture-panel { grid-column:1/-1; }
+.digital-gesture-item { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:6px; }
 .digital-presenter-controls > :not(summary) { margin-top:8px; }
 .digital-presenter-ranges { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
 .digital-layer-panel input[type="range"] { width:100%; border:0; background:none; padding:0; accent-color:var(--accent); }
@@ -98,6 +103,7 @@
 .digital-materials article.digital-material-active { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
 .digital-material-pick { display:grid; gap:4px; width:100%; padding:5px; color:var(--text); background:transparent; border:0; overflow-wrap:anywhere; }
 .digital-material-pick img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:5px; }
+.digital-material-pick img.is-cutout { object-fit:contain; }
 .digital-voice-options article { padding:6px; }
 .digital-voice-options button { text-align:left; }
 .digital-voice-options audio { width:100%; height:34px; }

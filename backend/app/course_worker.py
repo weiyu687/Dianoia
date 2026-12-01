@@ -13,7 +13,10 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .ai import generate
-from .course_media import CourseMediaError, audio_seconds, executable, run, sadtalker_command, tts_command
+from .course_gestures import GestureSpan, add_gesture_pause, script_sentences
+from .course_media import (
+    CourseMediaError, audio_seconds, executable, prepare_green_avatar, run, sadtalker_command, transparent_avatar, tts_command,
+)
 from .course_models import CourseJob, DigitalCourse
 from .course_studio import StudioSettings, compose_scene, resolve_scene
 from .db import engine
@@ -89,6 +92,9 @@ def make_scripts(job_id, project_id, slides, indexes):
             updated = list(project.slides)
             updated[index] = updated[index] | {"script": text}
             project.slides = updated
+            settings = StudioSettings.model_validate(project.studio)
+            if settings.gestures.pop(index + 1, None):
+                project.studio = settings.model_dump(mode="json")
             project.revision += 1
             db.commit()
     if errors:
@@ -100,12 +106,12 @@ def make_scripts(job_id, project_id, slides, indexes):
     return "口播稿已生成"
 
 
-def make_audio(folder, text, spec, heartbeat):
+def make_audio(folder, text, spec, heartbeat, *, voice_folder=None):
     payload = folder / "speech.json"
     output = folder / "speech.wav"
     payload.write_text(json.dumps({
         "text": text, "voice_id": spec["preset"],
-        "reference_audio": None if spec["preset"] else str(folder.parent / "voice.wav"),
+        "reference_audio": None if spec["preset"] else str((voice_folder or folder.parent) / "voice.wav"),
         "reference_text": spec["transcript"], "output": str(output),
     }, ensure_ascii=False), encoding="utf-8")
     run([*tts_command(spec["preset"]), str(payload)], timeout=600, heartbeat=heartbeat)
@@ -119,7 +125,8 @@ def make_audio(folder, text, spec, heartbeat):
 
 def animate_avatar(folder, audio, heartbeat, progress_chunk):
     root, command = sadtalker_command()
-    portrait = folder.parent / "avatar.png"
+    keyed = folder.parent / "avatar-key-source.png"
+    portrait = keyed if keyed.is_file() else folder.parent / "avatar.png"
     segments = []
     # SadTalker keeps a clip's generated frames in memory. Partition on whole seconds
     # so that all non-final parts also align with the upstream 25 fps time base.
@@ -176,6 +183,30 @@ def limit_preview_audio(audio, seconds=12):
     return trimmed
 
 
+def make_gesture_narration(page, script, spec, cue, clip, heartbeat, *, preview):
+    sentences = script_sentences(script)
+    before, after = sentences[:cue.after], sentences[cue.after:]
+    if preview:
+        before = [before[-1][-18:]] if before else []
+        after = [after[0][:18]] if after else []
+    parts = []
+    for key, texts in (("before", before), ("after", after)):
+        if not texts:
+            parts.append(None)
+            continue
+        subfolder = page / key
+        subfolder.mkdir()
+        audio = make_audio(subfolder, " ".join(texts), spec, heartbeat, voice_folder=page.parent)
+        if preview:
+            # Reserve space for the complete action and any speech on both sides.
+            budget = (12 - clip["duration_ms"] / 1000) / (bool(before) + bool(after))
+            audio = limit_preview_audio(audio, int(budget))
+        parts.append(audio)
+    output = page / "speech.wav"
+    start, duration = add_gesture_pause(output, *parts, clip["duration_ms"])
+    return output, GestureSpan(page.parent / f"gesture-{page.name.removeprefix('page-')}.mp4", start, duration)
+
+
 def make_video(job_id, project_id, spec, *, preview=False):
     folder = job_path(project_id, job_id)
     settings = StudioSettings.model_validate(spec.get("studio", {}))
@@ -185,13 +216,22 @@ def make_video(job_id, project_id, spec, *, preview=False):
     def heartbeat():
         progress(job_id)
 
+    portrait = folder / "avatar.png"
+    cutout = portrait.is_file() and transparent_avatar(portrait)
+    if cutout:
+        prepare_green_avatar(portrait, folder / "avatar-key-source.png")
     segments = []
     for index, script in enumerate(spec["scripts"], first):
         number = index + 1
         page = folder / f"page-{number}"
         page.mkdir()
         progress(job_id, stage=f"第 {number} 页 · 合成语音")
-        audio = make_audio(page, preview_excerpt(script) if preview else script, spec, heartbeat)
+        gesture = None
+        clip = spec.get("gesture_clips", {}).get(str(number))
+        if clip:
+            audio, gesture = make_gesture_narration(page, script, spec, settings.gestures[number], clip, heartbeat, preview=preview)
+        else:
+            audio = make_audio(page, preview_excerpt(script) if preview else script, spec, heartbeat)
         if preview:
             audio = limit_preview_audio(audio)
 
@@ -208,7 +248,7 @@ def make_video(job_id, project_id, spec, *, preview=False):
         segment = compose_scene(
             page, project_path(project_id) / f"page-{number}.png", avatar, audio, heartbeat,
             settings=settings, title=spec.get("title", "数字课程"), index=index, total=total,
-            background=background, animation=animation, preview=preview,
+            background=background, animation=animation, preview=preview, cutout=cutout, gesture=gesture,
         )
         segments.append(segment.relative_to(folder).as_posix())
         progress(job_id, completed=index - first + 1)

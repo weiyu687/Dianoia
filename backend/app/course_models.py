@@ -36,6 +36,16 @@ class CourseAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class CourseGesture(Base):
+    __tablename__ = "digital_course_gestures"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=identifier)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    avatar_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
 class CourseVoiceFolder(Base):
     __tablename__ = "digital_course_voice_folders"
 

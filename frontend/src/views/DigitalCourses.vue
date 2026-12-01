@@ -152,7 +152,7 @@ async function submit(event) {
     </section>
     <section class="digital-assets">
       <article v-for="asset in visibleAssets" :key="asset.id" class="panel digital-asset">
-        <img v-if="asset.kind === 'avatar'" :src="media(asset.id)" :alt="asset.name">
+        <img v-if="asset.kind === 'avatar'" :src="media(asset.id)" :alt="asset.name" :class="{ 'is-cutout': asset.cutout }">
         <audio v-else :src="media(asset.id)" controls :preload="asset.preset ? 'metadata' : 'none'" :aria-label="asset.name" />
         <div><h3>{{ asset.name }}</h3><small>{{ asset.preset ? '预设' : '我的素材' }}</small></div>
         <p v-if="asset.transcript">{{ asset.transcript }}</p>
@@ -188,7 +188,8 @@ async function submit(event) {
             <label v-if="modal.mode === 'file'">{{ modal.kind === 'avatar' ? '形象照片' : '语音样本' }}
               <input type="file" name="file" :accept="modal.kind === 'avatar' ? '.png,.jpg,.jpeg' : '.wav,.mp3'" required></label>
             <CourseRecorder v-else @recorded="modal.recorded = $event" />
-            <p class="muted">{{ modal.kind === 'avatar' ? 'PNG 或 JPG，建议使用背景简洁、光线均匀的单人正面照片。' : '支持 3 至 30 秒。建议同一位讲师在安静环境下自然朗读 6 至 15 秒，避免音乐、混响或多人说话。' }}</p>
+            <p class="muted">{{ modal.kind === 'avatar' ? '透明 PNG 可直接融入课程背景。使用绿幕时请保持光线均匀，并避免绿色服装。' : '支持 3 至 30 秒。建议同一位讲师在安静环境下自然朗读 6 至 15 秒，避免音乐、混响或多人说话。' }}</p>
+            <label v-if="modal.kind === 'avatar'" class="digital-consent"><input name="green_screen" type="checkbox" value="true">去除照片的绿幕背景</label>
             <button v-if="modal.kind === 'voice'" type="button" class="button subtle" @click="modal.transcript = suggestedText">使用参考朗读文案</button>
             <label v-if="modal.kind === 'voice'">样本中实际朗读的内容<textarea v-model="modal.transcript" name="transcript" rows="3" required maxlength="600" /></label>
             <label class="digital-consent"><input v-model="modal.consent" type="checkbox" required>我有权使用此素材生成数字课程。</label>

@@ -15,6 +15,10 @@ const folders = ref([])
 const studioPresets = ref(null)
 const studioLoading = ref(false)
 const studioError = ref('')
+const gestureClips = ref([])
+const gestureForm = ref(null)
+const gestureUploadError = ref('')
+const gestureNotice = ref('')
 const stage = ref(null)
 let dragging = null
 const materialKind = ref('avatar')
@@ -40,6 +44,10 @@ const missingPages = computed(() => project.value?.slides.some((page) => readabl
 const chosenAvatar = computed(() => assets.value.find((asset) => asset.id === project.value?.avatar))
 const studioAvailable = computed(() => !!project.value?.studio && !!studioPresets.value)
 const editableLayers = computed(() => studioAvailable.value && studioPresets.value.editable_layers)
+const gestureEnabled = computed(() => studioAvailable.value && studioPresets.value.gestures)
+const availableGestures = computed(() => gestureClips.value.filter((clip) => clip.avatar_id === project.value?.avatar))
+const sentences = computed(() => (slide.value?.script || '').split(/(?<=[。！？；!?;])|(?<=\.)(?=\s|$)|\n+/)
+  .map((line) => line.trim()).filter(Boolean))
 const selectedTheme = computed(() => studioPresets.value?.themes[project.value?.studio?.theme])
 const pageScene = computed(() => project.value?.studio?.pages[index.value] || 'auto')
 function sceneKey(i) {
@@ -52,6 +60,8 @@ function sceneKey(i) {
 }
 const scene = computed(() => studioAvailable.value ? studioPresets.value.layouts[sceneKey(index.value)] : null)
 const pageNumber = computed(() => index.value + 1)
+const currentGesture = computed(() => project.value?.studio?.gestures?.[pageNumber.value])
+const gesturePreview = computed(() => availableGestures.value.find((clip) => clip.id === currentGesture.value?.gesture_id))
 const background = computed(() => project.value?.studio?.background)
 const animation = computed(() => project.value?.studio?.animations?.[pageNumber.value])
 const animationCue = computed(() => project.value?.studio?.animation_cues?.[pageNumber.value] ?? 0)
@@ -62,6 +72,7 @@ const presenterRect = computed(() => {
   const [x, y, width, height] = scene.value.avatar
   return project.value.studio.presenter?.[pageNumber.value] ?? { x, y, width, height }
 })
+const hasPageGesture = computed(() => Boolean(presenterRect.value && currentGesture.value))
 const hasPresenterScenes = computed(() => project.value?.slides.some((_, i) => sceneKey(i) !== 'focus'))
 const sceneStyle = computed(() => {
   const theme = selectedTheme.value
@@ -150,6 +161,77 @@ function setAnimationCue(value) {
   changed.value = true
 }
 
+function setGesture(id, after = currentGesture.value?.after ?? 0, page = pageNumber.value) {
+  project.value.studio.gestures ??= {}
+  if (id) project.value.studio.gestures[page] = { gesture_id: id, after: Number(after) }
+  else delete project.value.studio.gestures[page]
+  changed.value = true
+}
+
+function scriptChanged() {
+  if (currentGesture.value?.after > sentences.value.length) setGesture('')
+  changed.value = true
+}
+
+function openGestureUpload() {
+  gestureUploadError.value = ''
+  gestureForm.value = { avatar: chosenAvatar.value.name }
+}
+
+async function suggestGesture() {
+  if (locked.value) return
+  const page = pageNumber.value
+  busy.value = true
+  error.value = ''
+  gestureNotice.value = ''
+  try {
+    await save()
+    const { cue } = await api(path + '/gesture-suggestion/' + page, { method: 'POST' })
+    if (cue) {
+      setGesture(cue.gesture_id, cue.after, page)
+      gestureNotice.value = `已为第 ${page} 页推荐动作。请检查位置并保存。`
+    } else {
+      gestureNotice.value = '这页暂时没有合适的动作建议。'
+    }
+  } catch (failure) {
+    error.value = failure.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function addGesture(event) {
+  if (locked.value || !chosenAvatar.value) return
+  const form = new FormData(event.currentTarget)
+  form.set('avatar_id', project.value.avatar)
+  busy.value = true
+  gestureUploadError.value = ''
+  try {
+    const clip = await api(workspace + '/gestures', { method: 'POST', body: form })
+    gestureClips.value = [clip, ...gestureClips.value]
+    gestureForm.value = null
+  } catch (failure) {
+    gestureUploadError.value = failure.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteGesture(clip) {
+  if (!clip || locked.value || !window.confirm(`删除动作「${clip.name}」？`)) return
+  busy.value = true
+  error.value = ''
+  try {
+    await save()
+    await api(workspace + '/gestures/' + clip.id, { method: 'DELETE' })
+    gestureClips.value = gestureClips.value.filter((item) => item.id !== clip.id)
+  } catch (failure) {
+    error.value = failure.message
+  } finally {
+    busy.value = false
+  }
+}
+
 async function changeLayer(layer, file = null) {
   if (locked.value) return
   busy.value = true
@@ -191,7 +273,10 @@ async function loadStudio() {
   studioError.value = ''
   try {
     const presets = await api(workspace + '/studio-presets')
-    if (!disposed) studioPresets.value = presets
+    if (!disposed) {
+      studioPresets.value = presets
+      if (presets.gestures) gestureClips.value = await api(workspace + '/gestures')
+    }
   } catch (failure) {
     if (!disposed) studioError.value = failure.status === 404
       ? '当前后端未提供分镜设置，请重启新版后端后再试。'
@@ -249,6 +334,10 @@ async function save() {
 
 function chooseMaterial(item) {
   if (locked.value || item.unavailable || project.value[item.kind] === item.id) return
+  if (item.kind === 'avatar' && Object.keys(project.value.studio?.gestures || {}).length) {
+    if (!window.confirm('更换形象会移除本项目已安排的讲师动作，动作素材仍保留。继续更换？')) return
+    project.value.studio.gestures = {}
+  }
   project.value[item.kind] = item.id
   changed.value = true
 }
@@ -322,7 +411,8 @@ async function remove() {
                   controls muted playsinline preload="metadata" aria-label="本页课件动画素材" />
                 <img v-else :src="slideImage(index)" :alt="'第 ' + (index + 1) + ' 页课件预览'">
               </div>
-              <div v-if="presenterRect" class="digital-stage-avatar" :class="{ movable: editableLayers && !locked }"
+              <div v-if="presenterRect" class="digital-stage-avatar"
+                :class="{ movable: editableLayers && !locked, 'is-cutout': chosenAvatar?.cutout }"
                 :style="placement([presenterRect.x, presenterRect.y, presenterRect.width, presenterRect.height])"
                 @pointerdown="beginDrag($event)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"
                 @lostpointercapture="endDrag">
@@ -387,6 +477,40 @@ async function remove() {
                 </div>
                 <button class="button subtle" type="button" :disabled="locked || !project.studio.presenter?.[pageNumber]" @click="resetPresenter">恢复默认位置</button>
               </details>
+              <section v-if="gestureEnabled && presenterRect" class="digital-layer-panel digital-gesture-panel">
+                <div class="section-heading">
+                  <h3>本页讲师动作</h3>
+                  <button class="button secondary" type="button" :disabled="locked || !chosenAvatar"
+                    @click="openGestureUpload">上传绿幕动作</button>
+                </div>
+                <div class="digital-presenter-ranges">
+                  <label>动作素材<select :value="currentGesture?.gesture_id || ''" :disabled="locked || !chosenAvatar"
+                    @change="setGesture($event.target.value)">
+                    <option value="">不插入动作</option>
+                    <option v-for="clip in availableGestures" :key="clip.id" :value="clip.id">{{ clip.name }}</option>
+                  </select></label>
+                  <label v-if="currentGesture">动作位置<select :value="currentGesture.after" :disabled="locked"
+                    @change="setGesture(currentGesture.gesture_id, $event.target.value)">
+                    <option :value="0">本页开场</option>
+                    <option v-for="(sentence, i) in sentences" :key="i" :value="i + 1">第 {{ i + 1 }} 句后 · {{ sentence.slice(0, 25) }}</option>
+                  </select></label>
+                </div>
+                <div class="actions">
+                  <button class="button secondary" type="button" :disabled="locked || !availableGestures.length || !sentences.length"
+                    @click="suggestGesture"><Sparkles :size="15" /> AI 建议动作</button>
+                  <button v-if="currentGesture" class="button subtle" type="button" :disabled="locked" @click="setGesture('')">取消本页动作</button>
+                </div>
+                <p v-if="gestureNotice" class="muted" role="status">{{ gestureNotice }}</p>
+                <small v-else>{{ currentGesture ? '成片在选定位置暂停口播并播放动作。试看从动作附近开始。' : '为当前形象上传动作后，可在其他课程中复用。' }}</small>
+                <details v-if="availableGestures.length">
+                  <summary>管理当前形象的动作素材</summary>
+                  <article v-for="clip in availableGestures" :key="clip.id" class="digital-gesture-item">
+                    <span>{{ clip.name }} · {{ (clip.duration_ms / 1000).toFixed(1) }} 秒</span>
+                    <a class="text-link" :href="'/api' + workspace + '/gestures/' + clip.id" target="_blank" rel="noopener">查看原片</a>
+                    <button class="button subtle" type="button" :disabled="locked || clip.id === gesturePreview?.id" @click="deleteGesture(clip)">删除素材</button>
+                  </article>
+                </details>
+              </section>
             </div>
             <p v-if="studioError" class="muted" role="status">
               {{ studioError }} <button type="button" class="button subtle" @click="loadStudio">重试</button>
@@ -405,7 +529,8 @@ async function remove() {
             <div class="actions">
               <button class="button secondary" :disabled="locked || !slide.script.trim() || !chosenVoice" @click="act('audio', 'page')"><Headphones :size="16" /> 试听本页讲稿</button>
               <button v-if="studioAvailable" class="button secondary" :disabled="locked || !slide.script.trim() || !chosenVoice || (scene?.avatar && !chosenAvatar)"
-                title="生成本页开头最多 12 秒的成片" @click="act('preview', 'page')"><Film :size="16" /> 试看本页</button>
+                :title="hasPageGesture ? '试看动作附近最多 12 秒的成片' : '生成本页开头最多 12 秒的成片'"
+                @click="act('preview', 'page')"><Film :size="16" /> {{ hasPageGesture ? '试看动作' : '试看本页' }}</button>
               <button class="button subtle" :disabled="locked || !readable(slide)" @click="act('scripts', 'page')"><Sparkles :size="15" /> AI 生成本页</button>
               <button class="button subtle" :disabled="locked || !missingPages" @click="act('scripts')">补齐空白页</button>
             </div>
@@ -413,7 +538,7 @@ async function remove() {
             <video v-if="project.preview_available && !changed && job.page === index + 1"
               class="digital-short-preview" :key="job.id" :src="videoPreview" controls playsinline preload="metadata" aria-label="本页成片试看片段" />
             <textarea v-model="slide.script" :disabled="locked" maxlength="1500" rows="7" aria-label="本页口播稿"
-              placeholder="输入讲稿，或用本页课件和讲者备注生成初稿。" @input="changed = true" />
+              placeholder="输入讲稿，或用本页课件和讲者备注生成初稿。" @input="scriptChanged" />
             <p v-if="!readable(slide)" class="muted">本页无可读文字，可以查看预览后手动撰写。</p>
             <details v-if="slide.notes"><summary>原课件讲者备注</summary><p>{{ slide.notes }}</p></details>
           </section>
@@ -435,7 +560,7 @@ async function remove() {
             <article v-for="asset in visibleMaterials" :key="asset.id" :class="{ 'digital-material-active': project[asset.kind] === asset.id }">
               <button class="digital-material-pick" :aria-pressed="project[asset.kind] === asset.id" :disabled="locked || asset.unavailable"
                 @click="chooseMaterial(asset)">
-                <img v-if="asset.kind === 'avatar'" :src="preview(asset.id)" alt="">
+                <img v-if="asset.kind === 'avatar'" :src="preview(asset.id)" :class="{ 'is-cutout': asset.cutout }" alt="">
                 <span>{{ asset.name }}</span><small v-if="asset.count != null">{{ asset.unavailable ? '待指定参考样本' : asset.count + ' 条样本' }}</small>
               </button>
               <audio v-if="asset.kind === 'voice' && !asset.unavailable" :src="preview(asset.previewId || asset.id)"
@@ -451,6 +576,18 @@ async function remove() {
         <video :key="project.updated_at" :src="video" controls playsinline preload="metadata" />
       </section>
     </template>
+    <Modal :open="!!gestureForm" title="上传教学动作" @close="!busy && (gestureForm = null)">
+      <form v-if="gestureForm" class="form digital-form" @submit.prevent="addGesture">
+        <p class="muted">用于 {{ gestureForm.avatar }}。建议同一服装和机位，动作从自然站姿开始并回到原位。</p>
+        <label>动作名称<input name="name" required maxlength="100" placeholder="例如：指向左侧课件"></label>
+        <label>绿幕 MP4<input type="file" name="file" accept="video/mp4,.mp4" required></label>
+        <p class="muted">支持 0.5 至 6 秒，最大 32 MB。只使用画面。</p>
+        <label class="digital-consent"><input name="consent" type="checkbox" value="true" required>我有权使用这段动作素材。</label>
+        <p v-if="gestureUploadError" class="error" role="alert">{{ gestureUploadError }}</p>
+        <footer class="actions"><button type="button" class="button subtle" :disabled="busy" @click="gestureForm = null">取消</button>
+          <button class="button primary" :disabled="busy">{{ busy ? '正在上传…' : '上传动作' }}</button></footer>
+      </form>
+    </Modal>
     <Modal :open="deleting" title="删除数字课程" @close="!busy && (deleting = false)">
       <p>确定删除这个项目及其生成的视频？</p>
       <div class="actions"><button class="button subtle" :disabled="busy" @click="deleting = false">取消</button>

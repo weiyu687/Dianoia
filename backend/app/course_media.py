@@ -19,6 +19,7 @@ from .documents import convert_with_office, validate_format
 ROOT = DATA_DIR / "digital-courses"
 PRESETS = Path(__file__).parent / "course_presets"
 VOICE_PRESETS = {"zf_001": "普通话 · 女声", "zm_010": "普通话 · 男声"}
+GREEN_KEY = "format=rgba,colorkey=0x00ff00:0.26:0.10,despill=type=green"
 SADTALKER_WEIGHTS = {
     "checkpoints/SadTalker_V0.0.2_512.safetensors": 725066984,
     "checkpoints/mapping_00109-model.pth.tar": 155779231,
@@ -121,13 +122,40 @@ def import_deck(source, folder):
     return slides
 
 
-def normalize_avatar(source, output):
+def transparent_avatar(path):
+    with Image.open(path) as image:
+        return "A" in image.getbands() and image.getchannel("A").getextrema()[0] < 255
+
+
+def prepare_green_avatar(source, destination):
+    with Image.open(source) as image:
+        portrait = image.convert("RGBA")
+    backdrop = Image.new("RGBA", portrait.size, (0, 255, 0, 255))
+    Image.alpha_composite(backdrop, portrait).convert("RGB").save(destination, "PNG")
+
+
+def normalize_avatar(source, output, *, green_screen=False):
     with Image.open(source, formats=["PNG", "JPEG"]) as image:
         if image.width * image.height > 25_000_000 or min(image.size) < 256:
             raise CourseMediaError("请上传尺寸至少 256×256、像素总数不超过 2500 万的照片")
-        result = ImageOps.exif_transpose(image).convert("RGB")
-        result.thumbnail((1024, 1024))
-        result.save(output, "PNG")
+        frame = ImageOps.exif_transpose(image)
+        result = frame.convert("RGBA" if "A" in frame.getbands() or "transparency" in frame.info else "RGB")
+        result.thumbnail((1280, 1280))
+        if not green_screen:
+            if result.mode == "RGBA" and result.getchannel("A").getbbox() is None:
+                raise CourseMediaError("透明人像没有可见内容")
+            result.save(output, "PNG")
+            return
+    with TemporaryDirectory(prefix="dianoia-green-avatar-") as directory:
+        portrait = Path(directory) / "input.png"
+        result.convert("RGB").save(portrait, "PNG")
+        run([executable("ffmpeg"), "-v", "error", "-i", str(portrait), "-vf", GREEN_KEY,
+             "-frames:v", "1", "-threads:v", "1", "-update", "1", str(output)])
+    with Image.open(output) as keyed:
+        alpha = keyed.getchannel("A")
+        low, high = alpha.getextrema()
+        if low == 255 or high == 0:
+            raise CourseMediaError("未识别到有效的绿色背景和人像，请使用纯绿幕或透明 PNG")
 
 
 def audio_seconds(path):
@@ -184,10 +212,10 @@ def sadtalker_command():
 
 def preset_assets():
     rows = []
-    for key, name in (("lecturer-lin", "林老师"), ("lecturer-chen", "陈老师")):
+    for key, name in (("lecturer-fullbody", "苏老师 · 全身"), ("lecturer-lin", "林老师"), ("lecturer-chen", "陈老师")):
         path = PRESETS / f"{key}.png"
         if path.is_file():
-            rows.append({"id": key, "kind": "avatar", "name": name, "path": path})
+            rows.append({"id": key, "kind": "avatar", "name": name, "path": path, "cutout": key == "lecturer-fullbody"})
     for key, name in VOICE_PRESETS.items():
         path = PRESETS / f"{key}.wav"
         if path.is_file():

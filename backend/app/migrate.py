@@ -7,7 +7,7 @@ from sqlalchemy import inspect, text
 
 from .db import engine
 
-HEAD = "20261126_05"
+HEAD = "20261201_06"
 
 
 def migrate():

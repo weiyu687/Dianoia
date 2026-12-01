@@ -162,6 +162,14 @@ Alembic 基线兼容已有本地表，不重建或清空现有业务数据；本
 
 预制动作库待独立选型确认。建议从固定机位预录或离线一次性生成的动作片段开始。LLM 根据讲稿提出动作 ID 与句子位置，后端用最终口播定时和过渡约束生成可校对时间线。拼接可由 FFmpeg 在 CPU 执行。若讲话时插入动作视频，需要连续口型驱动或避免展示发音口型。2D 真人片段需要中立姿态、多角度约束与背景统一。3D 骨骼片段可用成熟的 Montage 混合。TANGO 以音频和动作特征检索参考视频，再补帧平滑拼接，研究实现仍包含扩散网络。Synthesia 的手势与脚本触发提供交互参考，公开文档未披露专有渲染实现。[Synthesia 脚本](https://docs.synthesia.io/docs/script) · [Unreal Animation Montage](https://dev.epicgames.com/documentation/unreal-engine/animation-montage-in-unreal-engine) · [TANGO，ICLR 2025](https://proceedings.iclr.cc/paper_files/paper/2025/file/81a0a519bf7ef7757ff46df2065e7051-Paper-Conference.pdf)
 
+### 2026-12-01｜数字课程预制动作与透明讲师
+
+采用负责人确认的预制片段方案。继续使用现有 FFmpeg、Pillow、SadTalker 和 LLM 接口。每个讲师拥有独立的绿幕动作素材。教师选择动作并放在句子边界，也可请求 LLM 建议。生产时按句子边界合成口播并插入与动作等长的暂停，FFmpeg 抠绿并在暂停时间替换讲师画面。建议只写入编辑器，经教师保存后用于生产。透明 PNG 保留 alpha，绿幕照片上传时抠图，SadTalker 的透明人物在合成前使用色幕中转。官方新增原创全身形象，旧形象继续可用。与全身视频扩散或自动口型重配相比，预录动作优先验证姿态衔接和课堂节奏。[FFmpeg 色键](https://ffmpeg.org/ffmpeg-filters.html) · [Synthesia 脚本手势](https://docs.synthesia.io/docs/script) · [TANGO](https://proceedings.iclr.cc/paper_files/paper/2025/file/81a0a519bf7ef7757ff46df2065e7051-Paper-Conference.pdf)
+
+新增模型在下载前另行确认。普通照片自动抠图的候选包括 U²-Net Human Seg（发布页约 168 MiB）与 BiRefNet-portrait ONNX（约 928 MiB）。MuseTalk 1.5 的主权重约 3.4 GB，作用是给已有视频重新同步口型。EchoMimicV2 官方权重仓库约 11.2 GB，另有模型依赖，用于进一步评估半身动作。以上权重均未下载。[rembg 发布文件](https://github.com/danielgatis/rembg/releases/expanded_assets/v0.0.0) · [MuseTalk 权重](https://huggingface.co/TMElyralab/MuseTalk/blob/main/musetalkV15/unet.pth) · [EchoMimicV2 权重](https://huggingface.co/BadToBest/EchoMimicV2/tree/main)
+
+沿用 FFmpeg/ffprobe 7.0.2、SadTalker 512 和 Pillow。FFmpeg 需提供 `colorkey`、`despill` 与 libx264。Alembic `20261201_06` 保存动作素材，分镜 JSON 保存动作 ID 和句子位置。现有 Windows 环境验证了新库迁移、SadTalker 全身通路、抠图与带停顿的动作合成。前端生产构建通过。
+
 ## 待验证和待选型
 
 - 资料向量检索的候选为 PostgreSQL + pgvector 与 Qwen3-Embedding。以真实中文课程样本比较证据召回、章节切分与引用页码后再确认。
