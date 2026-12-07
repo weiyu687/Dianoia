@@ -44,7 +44,7 @@ async function reloadAssets() {
 }
 
 function open(kind, asset = null) {
-  modal.value = { kind, asset, name: asset?.name || '', transcript: '', consent: false, mode: 'file', recorded: null,
+  modal.value = { kind, asset, name: asset?.name || '', transcript: '', consent: false, mode: 'file', recorded: null, background: 'keep',
     folderId: kind === 'assign' ? folders.value[0]?.id : '' }
   formError.value = ''
 }
@@ -188,8 +188,14 @@ async function submit(event) {
             <label v-if="modal.mode === 'file'">{{ modal.kind === 'avatar' ? '形象照片' : '语音样本' }}
               <input type="file" name="file" :accept="modal.kind === 'avatar' ? '.png,.jpg,.jpeg' : '.wav,.mp3'" required></label>
             <CourseRecorder v-else @recorded="modal.recorded = $event" />
-            <p class="muted">{{ modal.kind === 'avatar' ? '透明 PNG 可直接融入课程背景。使用绿幕时请保持光线均匀，并避免绿色服装。' : '支持 3 至 30 秒。建议同一位讲师在安静环境下自然朗读 6 至 15 秒，避免音乐、混响或多人说话。' }}</p>
-            <label v-if="modal.kind === 'avatar'" class="digital-consent"><input name="green_screen" type="checkbox" value="true">去除照片的绿幕背景</label>
+            <label v-if="modal.kind === 'avatar'">背景处理
+              <select v-model="modal.background" name="background">
+                <option value="keep">保留原图</option>
+                <option value="auto">AI 自动抠图</option>
+                <option value="green-screen">去除绿幕</option>
+              </select>
+            </label>
+            <p class="muted">{{ modal.kind === 'avatar' ? '普通背景选 AI 自动抠图，透明 PNG 可直接保留原图。绿幕照片宜光线均匀，避免绿色服装。' : '支持 3 至 30 秒。建议同一位讲师在安静环境下自然朗读 6 至 15 秒，避免音乐、混响或多人说话。' }}</p>
             <button v-if="modal.kind === 'voice'" type="button" class="button subtle" @click="modal.transcript = suggestedText">使用参考朗读文案</button>
             <label v-if="modal.kind === 'voice'">样本中实际朗读的内容<textarea v-model="modal.transcript" name="transcript" rows="3" required maxlength="600" /></label>
             <label class="digital-consent"><input v-model="modal.consent" type="checkbox" required>我有权使用此素材生成数字课程。</label>
@@ -197,7 +203,7 @@ async function submit(event) {
         </template>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
         <footer class="actions"><button type="button" class="button subtle" :disabled="busy" @click="modal = null">取消</button>
-          <button class="button primary" :disabled="busy">{{ busy ? '正在处理…' : modal.kind.startsWith('delete') ? '确认删除' : '确认' }}</button></footer>
+          <button class="button primary" :disabled="busy">{{ busy ? (modal.kind === 'avatar' && modal.background === 'auto' ? '正在抠图并保存…' : '正在处理…') : modal.kind.startsWith('delete') ? '确认删除' : '确认' }}</button></footer>
       </form>
     </Modal>
   </div>

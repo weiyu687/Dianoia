@@ -22,6 +22,7 @@ from .course_media import (
     preset_assets, sadtalker_command, save_upload, transparent_avatar, tts_command,
 )
 from .course_models import CourseAsset, CourseGesture, CourseJob, CourseVoiceFolder, CourseVoiceSample, DigitalCourse
+from .course_portrait import PortraitBusy, PortraitUnavailable, remove_avatar_background
 from .course_studio import GestureCue, LAYOUTS, THEMES, SlideAnimation, StudioAsset, StudioSettings, normalize_background, resolve_scene
 from .models import identifier, now
 from .presentation_media import probe_media
@@ -258,7 +259,8 @@ def list_assets(db: DB, user: Teacher):
 @router.post("/assets", status_code=201)
 def upload_asset(db: DB, user: Teacher, kind: Literal["avatar", "voice"] = Form(), name: str = Form(max_length=100),
                  consent: bool = Form(), transcript: str = Form(default="", max_length=600), file: UploadFile = File(),
-                 folder_id: str | None = Form(default=None, max_length=32), green_screen: bool = Form(False)):
+                 folder_id: str | None = Form(default=None, max_length=32), green_screen: bool = Form(False),
+                 background: Literal["keep", "green-screen", "auto"] | None = Form(None)):
     if not consent or not name.strip():
         raise HTTPException(422, "请填写素材名称，并确认已获得使用授权")
     transcript = transcript.strip()
@@ -275,7 +277,10 @@ def upload_asset(db: DB, user: Teacher, kind: Literal["avatar", "voice"] = Form(
     try:
         save_upload(file.file, temp, 12 * MB)
         if kind == "avatar":
-            normalize_avatar(temp, target, green_screen=green_screen)
+            key_green = background == "green-screen" if background is not None else green_screen
+            normalize_avatar(temp, target, green_screen=key_green)
+            if background == "auto":
+                remove_avatar_background(target)
         else:
             normalize_voice(temp, target)
         db.add(row)
@@ -283,6 +288,9 @@ def upload_asset(db: DB, user: Teacher, kind: Literal["avatar", "voice"] = Form(
             db.flush()
             attach_sample(db, folder, row)
         db.commit()
+    except (PortraitUnavailable, PortraitBusy) as error:
+        target.unlink(missing_ok=True)
+        raise HTTPException(429 if isinstance(error, PortraitBusy) else 503, str(error)) from error
     except (CourseMediaError, OSError, ValueError, Image.DecompressionBombError) as error:
         target.unlink(missing_ok=True)
         message = str(error) if isinstance(error, CourseMediaError) else "无法读取素材，请检查文件格式"

@@ -20,7 +20,7 @@
 2. 选择片段，设置开场或某句结束后播放。已有素材时也可以点「AI 建议动作」。建议可修改，保存后用于生产。每个出镜页支持一个动作，课件全屏页跳过讲师画面。
 3. 点击「试看动作」，检查背景边缘、人物尺寸与手势衔接。动作期间暂停口播，原片音轨忽略，之后恢复口播。换讲师时会提示清除项目中已安排的动作。引用中的素材须先取消引用才能删除。用 AI 重新生成某页讲稿会清空该页的动作位置。
 
-动作选取复用已有模型接口。动作片段来自教师上传，依靠 FFmpeg 色键完成抠图和叠加。当前抠图支持已有透明通道或绿幕背景，普通场景背景的自动抠图需要另选模型。
+动作选取复用已有模型接口。动作片段来自教师上传，依靠 FFmpeg 色键完成抠图和叠加。普通背景的静态形象照片可使用 BiRefNet 自动抠图。
 
 ## 课件动画与成片
 
@@ -33,6 +33,45 @@
 服务器需要可绘制中文的系统字体。Windows 优先使用微软雅黑，Linux 可安装 Noto Sans CJK，也可用 `DIANOIA_COURSE_FONT` 指定字体文件。升级时 SQLite 由 API 和数字课程 worker 启动时迁移，PostgreSQL 在启动前执行 `python -m app.migrate`，迁移版本为 `20261201_06`。
 
 ## 模型环境
+
+### BiRefNet Portrait 自动抠图
+
+在 API 的 Python 环境安装 `backend/requirements-birefnet.txt`。将 ModelScope 下载的 FP32 `onnx/model.onnx` 放在 `backend/data/models/BiRefNet-portrait/onnx/model.onnx`；部署可用 `DIANOIA_COURSE_PORTRAIT_MODEL` 指定其他位置。重启 API。在「形象库 → 上传形象」选择「AI 自动抠图」并上传一张主体清晰的照片。推理在本机 CPU 运行，结果以透明 PNG 保存，已有透明通道的图片直接沿用。可先打开形象预览，再放到出镜页检查。[ModelScope 权重](https://www.modelscope.cn/models/onnx-community/BiRefNet-portrait-epoch_150)
+
+### 权重验收
+
+从 `backend` 目录用项目 Python 环境运行以下命令。每个文件会检查长度和 SHA-256，读取大文件可能需要数十秒。参数 `--echo-variant standard` 检查标准版运行所需文件，`accelerated` 检查加速版。默认检查两个版本。
+
+```powershell
+..\.venv\Scripts\python.exe -m app.course_weights
+..\.venv\Scripts\python.exe -m app.course_weights --model echo --echo-variant standard
+```
+
+2026-12-07 的本地拷贝中，两版 `denoising_unet` 与 `motion_module_acc.pth` 大小与上游一致，但 SHA-256 不一致，ZIP 容器也无法读取。其余三个主权重通过校验。可先在 Ubuntu 验证那三份原件。
+
+```bash
+cd "$HOME/dianoia-weights/EchoMimicV2/pretrained_weights"
+sha256sum -c <<'EOF'
+a4417d929ad13f02d8e6a7607aa2e3b147451e131a52bcb499b2c992ad01c327  denoising_unet.pth
+1562718a3037f538c7c98a5b06121f09c2efd56f84b6c22eaf54b701da163c23  denoising_unet_acc.pth
+d268a48d153da174100161fb3d1cf8374b99a3e1a4a1f0020af23d8e10abee6d  motion_module_acc.pth
+EOF
+```
+
+如需重新下载标准版去噪权重，可先保存到新目录再验证。基础模型需要约 3.85 GB，连同标准版去噪权重共约 5.55 GB。为在 Ubuntu 准备基础模型，选用下面列出的文件，保留目录结构。[EchoMimicV2 主权重](https://www.modelscope.cn/models/BadToBest/EchoMimicV2) · [官方推理安装说明](https://github.com/antgroup/echomimic_v2/blob/main/linux_setup.sh)
+
+```bash
+echo_weights="$HOME/dianoia-weights/EchoMimicV2/pretrained_weights"
+modelscope download --model BadToBest/EchoMimicV2 denoising_unet.pth --local_dir "$HOME/dianoia-weights/echo-repair"
+modelscope download --model gqy2468/sd-image-variations-diffusers unet/config.json unet/diffusion_pytorch_model.bin --local_dir "$echo_weights/sd-image-variations-diffusers"
+modelscope download --model zhuzhukeji/sd-vae-ft-mse config.json diffusion_pytorch_model.safetensors --local_dir "$echo_weights/sd-vae-ft-mse"
+mkdir -p "$echo_weights/audio_processor"
+curl -fL --retry 3 -C - -o "$echo_weights/audio_processor/tiny.pt" 'https://openaipublic.azureedge.net/main/whisper/models/65147644a518d12f04e32d6f3b26facc3f8dd46e5390956a9424a650c0ce22b9/tiny.pt'
+```
+
+拷回 Windows 的 `backend/data/models/EchoMimicV2/pretrained_weights` 后再次验收。EchoMimicV2 真机验证还需要独立推理环境，并用可信的姿态序列、参考照和音频生成短片以测量显存和画质。
+
+### SadTalker
 
 Dianoia 使用 SadTalker 的 512 人脸模型，按完整照片模式保留讲师的原图构图。处理长讲稿时，worker 按不超过 12 秒的音频片段渲染出镜页面，再和课程背景、课件及讲稿音轨合成。画面升级沿用现有权重，人物动作范围由 SadTalker 决定。
 

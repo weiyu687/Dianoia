@@ -1,5 +1,10 @@
 # 开发日志
 
+## 2026-12-07｜自动人像抠图与模型权重验收
+
+- 在数字课程形象上传中增加「AI 自动抠图」。接入本机 BiRefNet Portrait ONNX、CPU 推理和透明 PNG 保存。使用已上传权重走真实教师上传与预览，两张预置照片完成推理，冷启动约 18.5 秒，第二次约 9 秒。保留原图、透明 PNG、绿幕兼容和缺少模型时的清理均通过检查。抠图结果经 SadTalker 生成约 1.4 秒的 1080p H.264/AAC 视频，验收背景叠加。前端生产构建和 SadTalker 分片回归通过。
+- 新增 `python -m app.course_weights`，可按模型和 EchoMimicV2 版本核对长度与 SHA-256。BiRefNet 通过。EchoMimicV2 的 `motion_module.pth`、`pose_encoder.pth`、`reference_unet.pth` 通过，两个去噪权重和加速动作模块校验失败，另缺基础 UNet、VAE 与 Whisper tiny。用户选择在 Ubuntu 复验并拷回，补齐后再跑动作短片。
+
 ## 2026-12-01｜数字课程讲师动作与抠图
 
 - 新增讲师动作素材库。出镜页可在开场或指定句子后播放一个 0.5 至 6 秒的绿幕片段，支持原片查看、AI 推荐、手动调整、试看和整课导出。动作绑定讲师形象，任务保存素材快照。讲师在动作播放期间暂停口播。

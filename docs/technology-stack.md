@@ -170,6 +170,14 @@ Alembic 基线兼容已有本地表，不重建或清空现有业务数据；本
 
 沿用 FFmpeg/ffprobe 7.0.2、SadTalker 512 和 Pillow。FFmpeg 需提供 `colorkey`、`despill` 与 libx264。Alembic `20261201_06` 保存动作素材，分镜 JSON 保存动作 ID 和句子位置。现有 Windows 环境验证了新库迁移、SadTalker 全身通路、抠图与带停顿的动作合成。前端生产构建通过。
 
+### 2026-12-07｜数字课程自动人像抠图与 EchoMimicV2 权重验收
+
+用户已上传 BiRefNet Portrait FP32 ONNX 与 EchoMimicV2 权重并确认继续开发。形象上传增加「AI 自动抠图」，以本机 ONNX Runtime CPU 1.24.4 运行 BiRefNet Portrait epoch 150，使用 Pillow 生成带透明通道的 PNG，复用现有形象预览和 SadTalker 合成链。色键适用于固定绿幕，BiRefNet 适用于普通照片背景。CPU 运行让现有视频生产继续使用 GPU，模型按需加载，单进程限制为一个同时处理的抠图请求。支持部署时单独安装运行依赖。[BiRefNet 论文](https://doi.org/10.26599/AIR.2024.9150038) · [ModelScope ONNX 权重](https://www.modelscope.cn/models/onnx-community/BiRefNet-portrait-epoch_150) · [ONNX Runtime CPU](https://onnxruntime.ai/docs/install/)
+
+Windows Python 3.12.16、NumPy 2.5.5 与 ONNX Runtime 1.24.4 完成实际教师上传测试。两张预置讲师照片分别耗时 18.49 秒和 9.00 秒，首张包含权重校验与会话初始化。验证了透明 PNG 保存预览、会话复用、权重缺失提示以及原有绿幕上传兼容。依赖清单见 `backend/requirements-birefnet.txt`。
+
+EchoMimicV2 采用离线短片验证，参考照、口播和可信姿态序列是推理输入。先通过 SHA-256 与基础权重检查，再在独立 CUDA 环境运行官方示例并检查显存、动作和背景。验证完成后可用符合要求的绿幕片段接入既有讲师动作库。上传的 BiRefNet 已通过 SHA-256。EchoMimicV2 六个主文件中三个通过校验，两个去噪模型与加速动作模块校验失败。标准版还缺基础 UNet、VAE 与 Whisper tiny 权重。用户选择在 Ubuntu 核对并拷回。[EchoMimicV2 论文](https://openaccess.thecvf.com/content/CVPR2025/papers/Meng_EchoMimicV2_Towards_Striking_Simplified_and_Semi-Body_Human_Animation_CVPR_2025_paper.pdf) · [EchoMimicV2 官方代码](https://github.com/antgroup/echomimic_v2)
+
 ## 待验证和待选型
 
 - 资料向量检索的候选为 PostgreSQL + pgvector 与 Qwen3-Embedding。以真实中文课程样本比较证据召回、章节切分与引用页码后再确认。
