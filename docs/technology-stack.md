@@ -194,6 +194,12 @@ EchoMimicV2 使用半身动作引导。课程安排生成动作时，所有讲�
 
 本机验证通过真实口播音频与点赞片段合成 1080p H.264/AAC 视频，并与使用同一条口播轨道的合成结果比较。动作区间三个采样帧的脸部区域 RGB 平均绝对差为 1.95 至 2.55，躯干区域为 8.68 至 11.79，通道范围为 0 至 255。
 
+### 2026-12-08｜半身讲师连续口播与动作试制
+
+负责人确认用本机已有 EchoMimicV2 标准版试制连续口播。使用同一张参考照、整段合成的口播音频和连续的半身姿态序列生成一条视频。手势按口播时间轴安排，使用关节关键点插值从自然站姿过渡到动作并回到站姿。短片以旧合成方式为基线，比较口播连续性、脸部和服装稳定性、手势可读性以及耗时和显存。沿用现有推理环境和权重。根据对照片验收结果决定是否接入课程导出。[EchoMimicV2 论文](https://openaccess.thecvf.com/content/CVPR2025/papers/Meng_EchoMimicV2_Towards_Striking_Simplified_and_Semi-Body_Human_Animation_CVPR_2025_paper.pdf) · [上游推理代码](https://github.com/antgroup/echomimic_v2/blob/38c86809efa041884c774ee31d984a9577c0e0aa/infer.py)
+
+本机 512×512 对照片出现脸部大面积缺失。改用上游默认的 768×768。姿态编码器按 8 帧一批执行逐帧卷积，合并姿态特征后由原模型对完整音频与视频联合去噪。Windows RTX 4070 SUPER 12 GB 使用 FP16、6 个去噪步骤、4 帧时间上下文和 2 帧重叠生成约 6.53 秒讲师素材，耗时 562 秒，整卡显存峰值 11529 MiB，包含桌面基线约 1056 MiB。每隔 4 帧采样的 39 帧均检测到人脸，点赞区间有连续口播。产能、更多形象及长段稳定性仍需验收。[上游姿态编码器](https://github.com/antgroup/echomimic_v2/blob/38c86809efa041884c774ee31d984a9577c0e0aa/src/models/pose_encoder.py)
+
 ## 待验证和待选型
 
 - 资料向量检索的候选为 PostgreSQL + pgvector 与 Qwen3-Embedding。以真实中文课程样本比较证据召回、章节切分与引用页码后再确认。

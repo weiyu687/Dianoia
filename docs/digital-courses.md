@@ -89,6 +89,18 @@ DIANOIA_COURSE_ECHO_COMMAND='["D:/wgm/Dianoia/backend/data/tools/echo-native/Scr
 
 使用正面清晰的单人照片。推理会自动裁成半身，以对齐手势的位置和比例。姿态来自部署端可信的上游示范文件，供半身短片试制。核对动作和现有画面的人物尺度、手部细节及颜色过渡，根据试看判定是否用于成片。
 
+#### 连续口播和手势试制
+
+在 EchoMimicV2 的独立环境使用原推理脚本，额外传入完整口播音频和动作起点。首个预设为点赞，历时约 2.4 秒。动作须落在 10 秒以内的口播片段内，输出 MP4 可直接检查口型与手势的同步。当前验收入口为命令行，课程工作台继续使用已有的动作素材流程。
+
+```powershell
+python backend/tools/run_echomimic.py --upstream backend/data/tools/EchoMimicV2 `
+  --weights backend/data/models/EchoMimicV2/pretrained_weights `
+  --reference backend/app/course_presets/lecturer-fullbody.png `
+  --audio backend/data/studio-qa/echo-speaking-gesture/speech.wav --pose good --gesture-at 0.75 `
+  --output backend/data/studio-qa/echo-speaking-gesture/new-take.mp4
+```
+
 ### SadTalker
 
 Dianoia 使用 SadTalker 的 512 人脸模型，按完整照片模式保留讲师的原图构图。处理长讲稿时，worker 按不超过 12 秒的音频片段渲染出镜页面，再和课程背景、课件及讲稿音轨合成。画面升级沿用现有权重，人物动作范围由 SadTalker 决定。
