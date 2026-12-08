@@ -18,7 +18,7 @@ from .ai import generate
 from .auth import DB, Teacher, course_access
 from .course_gestures import script_sentences
 from .course_media import (
-    ROOT, CourseMediaError, import_deck, normalize_avatar, normalize_voice,
+    ROOT, CourseMediaError, echo_command, import_deck, normalize_avatar, normalize_voice,
     preset_assets, sadtalker_command, save_upload, transparent_avatar, tts_command,
 )
 from .course_models import CourseAsset, CourseGesture, CourseJob, CourseVoiceFolder, CourseVoiceSample, DigitalCourse
@@ -52,6 +52,14 @@ class StartJob(BaseModel):
     kind: Literal["scripts", "video", "audio", "preview"]
     page: int | None = Field(default=None, ge=1, le=40)
     replace_existing: bool = False
+
+
+MOTION_PRESETS = {"01": "自然示意", "good": "点赞", "salute": "抬手致意"}
+
+
+class StartGestureJob(Name):
+    revision: int = Field(ge=1)
+    pose: Literal["01", "good", "salute"]
 
 
 class FolderEdit(Name):
@@ -214,7 +222,12 @@ def list_projects(course_id: int, db: DB, user: Teacher):
 
 @router.get("/studio-presets")
 def studio_presets(user: Teacher):
-    return {"themes": THEMES, "layouts": LAYOUTS, "editable_layers": True, "gestures": True}
+    motion_presets = {}
+    with suppress(CourseMediaError):
+        echo_command()
+        motion_presets = MOTION_PRESETS
+    return {"themes": THEMES, "layouts": LAYOUTS, "editable_layers": True, "gestures": True,
+            "motion_presets": motion_presets}
 
 
 @router.post("", status_code=201)
@@ -623,6 +636,43 @@ def remove_studio_layer(project_id: str, layer: str, revision: int, db: DB, user
     if asset:
         with suppress(OSError):
             studio_path(row.id, asset, suffix).unlink(missing_ok=True)
+    return project_view(db, row)
+
+
+@router.post("/{project_id}/gesture-jobs", status_code=202)
+def start_gesture_job(project_id: str, data: StartGestureJob, db: DB, user: Teacher):
+    row = find_project(db, user, project_id)
+    if not data.name.strip() or not row.avatar:
+        raise HTTPException(422, "请选择讲师形象并填写动作名称")
+    avatar = asset_option(db, user, row.avatar, "avatar")
+    try:
+        cutout = transparent_avatar(avatar["path"])
+    except OSError as error:
+        raise HTTPException(422, "讲师形象文件不可用，请重新选择") from error
+    if not cutout:
+        raise HTTPException(422, "请选用透明形象，可先在形象库用 AI 自动抠图")
+    try:
+        echo_command()
+    except CourseMediaError as error:
+        raise HTTPException(503, str(error)) from error
+    previous = current_job(db, row)
+    job_id = identifier()
+    folder = job_path(row.id, job_id)
+    update_project(db, row, data.revision, job_id=job_id)
+    try:
+        folder.mkdir(parents=True)
+        shutil.copyfile(avatar["path"], folder / "avatar.png")
+        db.add(CourseJob(id=job_id, project_id=row.id, kind="gesture", total=1,
+                         input={"revision": data.revision, "avatar": row.avatar, "name": data.name.strip(), "pose": data.pose}))
+        db.commit()
+    except OSError as error:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise HTTPException(422, "无法保存讲师形象，请重新选择") from error
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    if previous and previous.kind in {"audio", "preview"}:
+        shutil.rmtree(job_path(row.id, previous.id), ignore_errors=True)
     return project_view(db, row)
 
 

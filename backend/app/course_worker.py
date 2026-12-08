@@ -9,20 +9,23 @@ import wave
 from time import sleep
 
 from fastapi import HTTPException
+from PIL import Image
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .ai import generate
 from .course_gestures import GestureSpan, add_gesture_pause, script_sentences
 from .course_media import (
-    CourseMediaError, audio_seconds, executable, prepare_green_avatar, run, sadtalker_command, transparent_avatar, tts_command,
+    CourseMediaError, audio_seconds, echo_command, executable, prepare_green_avatar, run, sadtalker_command,
+    transparent_avatar, tts_command,
 )
-from .course_models import CourseJob, DigitalCourse
+from .course_models import CourseAsset, CourseGesture, CourseJob, DigitalCourse
 from .course_studio import StudioSettings, compose_scene, resolve_scene
 from .db import engine
 from .migrate import initialize_database
-from .digital_courses import LEASE, job_path, project_path
+from .digital_courses import LEASE, gesture_path, job_path, project_path
 from .models import now
+from .presentation_media import probe_media
 
 log = logging.getLogger(__name__)
 
@@ -265,6 +268,27 @@ def make_video(job_id, project_id, spec, *, preview=False):
     return "课程视频已生成"
 
 
+def make_gesture(folder, pose, heartbeat):
+    clip = folder / "generated.mp4"
+    run([*echo_command(), "--reference", str(folder / "avatar.png"), "--pose", pose, "--output", str(clip)],
+        timeout=960, heartbeat=heartbeat)
+    duration, _, _ = probe_media(clip, "video")
+    if not 500 <= duration <= 6000 or clip.stat().st_size > 32 * 1024 * 1024:
+        raise CourseMediaError("生成的动作超过动作素材的时长或大小限制")
+    run([executable("ffmpeg"), "-v", "error", "-i", str(clip), "-vf", "fps=3,scale=96:96",
+         "-frames:v", "3", str(folder / "matte-%02d.png")], timeout=30, heartbeat=heartbeat)
+    samples = list(folder.glob("matte-*.png"))
+    if not samples:
+        raise CourseMediaError("无法读取生成的动作画面")
+    for sample in samples:
+        with Image.open(sample) as frame:
+            pixels = frame.convert("RGB").getdata()
+            green = sum(g > max(r, b) + 48 for r, g, b in pixels) / len(pixels)
+        if not .05 <= green <= .95:
+            raise CourseMediaError("生成的动作缺少可抠掉的绿幕或可见讲师，请换一张形象再试")
+    return clip, duration
+
+
 def process(job_id):
     with Session(engine) as db:
         job = db.get(CourseJob, job_id)
@@ -272,6 +296,7 @@ def process(job_id):
         kind, spec, project_id, slides = job.kind, job.input, project.id, project.slides
     folder = job_path(project_id, job_id)
     output_name = None
+    generated = None
     try:
         if kind == "scripts":
             message = make_scripts(job_id, project_id, slides, spec["indexes"])
@@ -282,16 +307,36 @@ def process(job_id):
             audio = make_audio(audio_folder, spec["scripts"][0], spec, lambda: progress(job_id))
             audio.replace(folder / "preview.wav")
             message = "讲稿试听已生成"
+        elif kind == "gesture":
+            progress(job_id, stage="正在生成讲师动作")
+            generated = make_gesture(folder, spec["pose"], lambda: progress(job_id))
+            message = "动作已存入当前讲师的素材库"
         else:
             message = make_video(job_id, project_id, spec, preview=kind == "preview")
         with Session(engine) as db:
-            total = len(spec["indexes"]) if kind == "scripts" else len(spec["scripts"])
+            total = db.get(CourseJob, job_id).total
             set_progress(db, job_id, status="succeeded", stage=message[:80], completed=total)
             previous_video = None
             if kind == "video":
                 project = db.get(DigitalCourse, project_id)
                 previous_video, project.video_id = project.video_id, job_id
-            db.commit()
+            if generated:
+                project = db.get(DigitalCourse, project_id)
+                source, duration = generated
+                if not spec["avatar"].startswith("lecturer-") and not db.get(CourseAsset, spec["avatar"]):
+                    raise CourseMediaError("讲师形象已删除，请重新选择")
+                path = gesture_path(job_id)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                db.add(CourseGesture(id=job_id, owner_id=project.owner_id, avatar_id=spec["avatar"],
+                                     name=spec["name"], duration_ms=duration))
+                source.replace(path)
+                try:
+                    db.commit()
+                except Exception:
+                    path.unlink(missing_ok=True)
+                    raise
+            else:
+                db.commit()
             output_name = {"video": "course.mp4", "audio": "preview.wav", "preview": "preview.mp4"}.get(kind)
         if previous_video:
             shutil.rmtree(job_path(project_id, previous_video), ignore_errors=True)

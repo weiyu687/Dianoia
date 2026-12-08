@@ -190,6 +190,17 @@ def tts_command(preset):
     raise CourseMediaError("服务器尚未配置数字课程语音合成")
 
 
+def echo_command():
+    try:
+        command = json.loads(os.getenv("DIANOIA_COURSE_ECHO_COMMAND", "[]"))
+        if isinstance(command, list) and command and all(isinstance(part, str) and part for part in command):
+            if shutil.which(command[0]):
+                return command
+    except ValueError:
+        pass
+    raise CourseMediaError("服务器尚未配置讲师动作生成")
+
+
 def sadtalker_command():
     root = Path(os.getenv("DIANOIA_SADTALKER_ROOT") or DATA_DIR / "tools" / "SadTalker").resolve()
     venv = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"

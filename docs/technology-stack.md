@@ -178,6 +178,12 @@ Windows Python 3.12.16、NumPy 2.5.5 与 ONNX Runtime 1.24.4 完成实际教师�
 
 EchoMimicV2 采用离线短片验证，参考照、口播和可信姿态序列是推理输入。先通过 SHA-256 与基础权重检查，再在独立 CUDA 环境运行官方示例并检查显存、动作和背景。验证完成后可用符合要求的绿幕片段接入既有讲师动作库。上传的 BiRefNet 已通过 SHA-256。EchoMimicV2 六个主文件中三个通过校验，两个去噪模型与加速动作模块校验失败。标准版还缺基础 UNet、VAE 与 Whisper tiny 权重。用户选择在 Ubuntu 核对并拷回。[EchoMimicV2 论文](https://openaccess.thecvf.com/content/CVPR2025/papers/Meng_EchoMimicV2_Towards_Striking_Simplified_and_Semi-Body_Human_Animation_CVPR_2025_paper.pdf) · [EchoMimicV2 官方代码](https://github.com/antgroup/echomimic_v2)
 
+### 2026-12-08｜EchoMimicV2 标准版短动作试制
+
+标准版九项权重已通过完整性校验。采用 EchoMimicV2 标准版 `38c86809efa041884c774ee31d984a9577c0e0aa` 和独立推理环境生成短片。模型结合参考图、音频及姿态序列，教师选择部署端可信的半身姿态后，由已授权的透明照片生成静音绿幕片段。使用 OpenCV 人脸检测确定半身取景，再用真实动作发生区间的姿态帧驱动。成片通过时长、大小和绿幕采样校验后进入教师的素材库，可以试看并安排进分镜。预录绿幕动作也适合对手势和边缘要求较高的课程。[EchoMimicV2 论文](https://openaccess.thecvf.com/content/CVPR2025/papers/Meng_EchoMimicV2_Towards_Striking_Simplified_and_Semi-Body_Human_Animation_CVPR_2025_paper.pdf) · [官方标准版入口](https://github.com/antgroup/echomimic_v2/blob/main/infer.py)
+
+WSL2 CUDA 包下载超时后，使用本机原生 Windows Python 3.12 和已有 PyTorch 2.6.0、torchvision 0.21.0 与 CUDA 12.4 验收。动作运行环境单独安装 `requirements-echomimic.txt` 中的 Diffusers 0.31.0、OpenCV 4.10.0.84 等依赖。RTX 4070 SUPER 上真实教师任务生成 1 秒、768×768、24 fps 的点赞片段，耗时约 169 秒，整卡显存峰值 8660 MiB，桌面基线 917 MiB。生成任务复用课程队列和讲师素材权限，启用依赖 `DIANOIA_COURSE_ECHO_COMMAND`。其他预设与真人教师素材需要分别试看。
+
 ## 待验证和待选型
 
 - 资料向量检索的候选为 PostgreSQL + pgvector 与 Qwen3-Embedding。以真实中文课程样本比较证据召回、章节切分与引用页码后再确认。

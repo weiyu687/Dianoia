@@ -17,6 +17,8 @@ const studioLoading = ref(false)
 const studioError = ref('')
 const gestureClips = ref([])
 const gestureForm = ref(null)
+const motionForm = ref(null)
+const motionError = ref('')
 const gestureUploadError = ref('')
 const gestureNotice = ref('')
 const stage = ref(null)
@@ -45,6 +47,7 @@ const chosenAvatar = computed(() => assets.value.find((asset) => asset.id === pr
 const studioAvailable = computed(() => !!project.value?.studio && !!studioPresets.value)
 const editableLayers = computed(() => studioAvailable.value && studioPresets.value.editable_layers)
 const gestureEnabled = computed(() => studioAvailable.value && studioPresets.value.gestures)
+const motionPresets = computed(() => Object.entries(studioPresets.value?.motion_presets || {}))
 const availableGestures = computed(() => gestureClips.value.filter((clip) => clip.avatar_id === project.value?.avatar))
 const sentences = computed(() => (slide.value?.script || '').split(/(?<=[。！？；!?;])|(?<=\.)(?=\s|$)|\n+/)
   .map((line) => line.trim()).filter(Boolean))
@@ -217,6 +220,36 @@ async function addGesture(event) {
   }
 }
 
+function openMotionForm() {
+  const [pose, label] = motionPresets.value[0]
+  motionError.value = ''
+  motionForm.value = { pose, name: label }
+}
+
+function selectMotion(pose) {
+  const labels = Object.fromEntries(motionPresets.value)
+  if (motionForm.value.name === labels[motionForm.value.pose]) motionForm.value.name = labels[pose]
+  motionForm.value.pose = pose
+}
+
+async function generateMotion() {
+  if (locked.value || !motionForm.value) return
+  busy.value = true
+  motionError.value = ''
+  gestureNotice.value = ''
+  try {
+    await save()
+    receive(await api(path + '/gesture-jobs', {
+      method: 'POST', body: { ...motionForm.value, revision: project.value.revision },
+    }))
+    motionForm.value = null
+  } catch (failure) {
+    motionError.value = failure.message
+  } finally {
+    busy.value = false
+  }
+}
+
 async function deleteGesture(clip) {
   if (!clip || locked.value || !window.confirm(`删除动作「${clip.name}」？`)) return
   busy.value = true
@@ -290,6 +323,11 @@ async function refresh() {
   try {
     const current = await api(path)
     if (disposed) return
+    if (job.value?.kind === 'gesture' && active.value && current.job?.status === 'succeeded') {
+      gestureClips.value = await api(workspace + '/gestures')
+      if (disposed) return
+      gestureNotice.value = '动作已生成。可查看原片，再选择插入位置。'
+    }
     pollError.value = ''
     receive(current)
   } catch (failure) {
@@ -480,9 +518,15 @@ async function remove() {
               <section v-if="gestureEnabled && presenterRect" class="digital-layer-panel digital-gesture-panel">
                 <div class="section-heading">
                   <h3>本页讲师动作</h3>
-                  <button class="button secondary" type="button" :disabled="locked || !chosenAvatar"
-                    @click="openGestureUpload">上传绿幕动作</button>
+                  <div class="actions">
+                    <button class="button secondary" type="button" :disabled="locked || !chosenAvatar"
+                      @click="openGestureUpload">上传绿幕动作</button>
+                    <button v-if="motionPresets.length" class="button secondary" type="button"
+                      :disabled="locked || !chosenAvatar?.cutout" title="使用透明讲师形象生成短动作"
+                      @click="openMotionForm"><Sparkles :size="15" /> 生成讲师动作</button>
+                  </div>
                 </div>
+                <small v-if="motionPresets.length && chosenAvatar && !chosenAvatar.cutout">使用透明形象可生成讲师动作。</small>
                 <div class="digital-presenter-ranges">
                   <label>动作素材<select :value="currentGesture?.gesture_id || ''" :disabled="locked || !chosenAvatar"
                     @change="setGesture($event.target.value)">
@@ -586,6 +630,18 @@ async function remove() {
         <p v-if="gestureUploadError" class="error" role="alert">{{ gestureUploadError }}</p>
         <footer class="actions"><button type="button" class="button subtle" :disabled="busy" @click="gestureForm = null">取消</button>
           <button class="button primary" :disabled="busy">{{ busy ? '正在上传…' : '上传动作' }}</button></footer>
+      </form>
+    </Modal>
+    <Modal :open="!!motionForm" title="生成讲师动作" @close="!busy && (motionForm = null)">
+      <form v-if="motionForm" class="form digital-form" @submit.prevent="generateMotion">
+        <p class="muted">使用 {{ chosenAvatar?.name }} 生成短动作，完成后可查看原片并安排进分镜。</p>
+        <label>预设动作<select :value="motionForm.pose" @change="selectMotion($event.target.value)">
+          <option v-for="[pose, label] in motionPresets" :key="pose" :value="pose">{{ label }}</option>
+        </select></label>
+        <label>素材名称<input v-model="motionForm.name" required maxlength="100"></label>
+        <p v-if="motionError" class="error" role="alert">{{ motionError }}</p>
+        <footer class="actions"><button type="button" class="button subtle" :disabled="busy" @click="motionForm = null">取消</button>
+          <button class="button primary" :disabled="busy">{{ busy ? '正在提交…' : '开始生成' }}</button></footer>
       </form>
     </Modal>
     <Modal :open="deleting" title="删除数字课程" @close="!busy && (deleting = false)">

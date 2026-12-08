@@ -71,6 +71,20 @@ curl -fL --retry 3 -C - -o "$echo_weights/audio_processor/tiny.pt" 'https://open
 
 拷回 Windows 的 `backend/data/models/EchoMimicV2/pretrained_weights` 后再次验收。EchoMimicV2 真机验证还需要独立推理环境，并用可信的姿态序列、参考照和音频生成短片以测量显存和画质。
 
+### EchoMimicV2 生成讲师动作
+
+使用通过标准版校验的目录。取得 EchoMimicV2 源码，固定为 `38c86809efa041884c774ee31d984a9577c0e0aa`。在独立 Python 环境安装支持本机显卡的 PyTorch 与 torchvision，再按 `backend/requirements-echomimic.txt` 安装推理依赖。本机验收使用 Windows Python 3.12、PyTorch 2.6.0 / torchvision 0.21.0 + CUDA 12.4。需要 FFmpeg，未找到系统 FFmpeg 时使用 `imageio-ffmpeg` 的二进制文件。应用环境与动作推理环境使用不同的 Python 进程。[上游固定版本](https://github.com/antgroup/echomimic_v2/tree/38c86809efa041884c774ee31d984a9577c0e0aa) · [PyTorch CUDA 安装命令](https://pytorch.org/get-started/previous-versions/)
+
+先用 `run_echomimic.py --upstream <源码目录> --weights <pretrained_weights目录> --output <新文件.mp4>` 运行上游样片。通过后在 `backend/.env` 配置推理命令。下面示例使用当前工作区已有的独立推理环境，填写时使用绝对路径。
+
+```dotenv
+DIANOIA_COURSE_ECHO_COMMAND='["D:/wgm/Dianoia/backend/data/tools/echo-native/Scripts/python.exe","D:/wgm/Dianoia/backend/tools/run_echomimic.py","--upstream","D:/wgm/Dianoia/backend/data/tools/EchoMimicV2","--weights","D:/wgm/Dianoia/backend/data/models/EchoMimicV2/pretrained_weights"]'
+```
+
+重启 API 与数字课程 worker。编辑数字课程时，选用官方透明全身形象，或在形象库用 AI 自动抠图后选用自有形象。在出镜页打开「本页讲师动作 → 生成讲师动作」，选择预设姿态和素材名称。任务完成后，从「管理当前形象的动作素材」查看原片，再在分镜选择插入位置。每次生成一个约 1 秒的绿幕短动作，生成结果通过大小、时长和绿幕采样校验后才会入库。动作短片可在同一讲师的多个课程中复用。制作整课时，原有分镜会在设定位置播放动作。
+
+使用正面清晰的单人照片。推理会自动裁成半身，以对齐手势的位置和比例。姿态来自部署端可信的上游示范文件，供半身短片试制。核对动作和现有画面的人物尺度、手部细节及颜色过渡，根据试看判定是否用于成片。
+
 ### SadTalker
 
 Dianoia 使用 SadTalker 的 512 人脸模型，按完整照片模式保留讲师的原图构图。处理长讲稿时，worker 按不超过 12 秒的音频片段渲染出镜页面，再和课程背景、课件及讲稿音轨合成。画面升级沿用现有权重，人物动作范围由 SadTalker 决定。
