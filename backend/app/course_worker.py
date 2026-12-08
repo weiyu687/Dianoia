@@ -207,7 +207,8 @@ def make_gesture_narration(page, script, spec, cue, clip, heartbeat, *, preview)
         parts.append(audio)
     output = page / "speech.wav"
     start, duration = add_gesture_pause(output, *parts, clip["duration_ms"])
-    return output, GestureSpan(page.parent / f"gesture-{page.name.removeprefix('page-')}.mp4", start, duration)
+    return output, GestureSpan(page.parent / f"gesture-{page.name.removeprefix('page-')}.mp4",
+                               start, duration, preserve_face=bool(clip.get("half_body")))
 
 
 def make_video(job_id, project_id, spec, *, preview=False):

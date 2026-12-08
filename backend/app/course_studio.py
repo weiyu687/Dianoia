@@ -163,6 +163,21 @@ def can_normalize_audio(filename):
     return False
 
 
+def blend_gesture_face(presenter_input, gesture_input, gesture):
+    # The half-body reference aligns the head near (0.5, 0.22). Keep the
+    # continuous speaking track there and soften the boundary at the neck.
+    square = ("fps=25,scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+              "pad=768:768:(ow-iw)/2:oh-ih:color=0x00ff00,setsar=1,format=gbrp")
+    face = "clip((0.24-abs(X/W-0.5))/0.07,0,1)*clip((0.49-Y/H)/0.09,0,1)"
+    fade = f"clip(min(T,{gesture.duration:.6f}-T)/0.08,0,1)"
+    return [
+        f"[{presenter_input}:v]{square},split=2[talk_source][face_source]",
+        f"[face_source]trim=start={gesture.start:.6f},setpts=PTS-STARTPTS[continuous_face]",
+        f"[{gesture_input}:v]{square},setpts=PTS-STARTPTS[action_source]",
+        f"[continuous_face][action_source]blend=all_expr='A+(B-A)*(1-({face}))*({fade})':shortest=1[face_matched]",
+    ]
+
+
 def compose_scene(folder, image, avatar, audio, heartbeat, *, settings, title, index, total,
                   background=None, animation=None, preview=False, cutout=False, gesture=None):
     scene = resolve_scene(settings, index, total)
@@ -192,6 +207,8 @@ def compose_scene(folder, image, avatar, audio, heartbeat, *, settings, title, i
         next_input += 1
     if avatar:
         x, y, w, h = scene["avatar"]
+        presenter_input = next_input
+        next_input += 1
         args += ["-i", str(avatar)]
         fit = f"scale={w}:{h}:force_original_aspect_ratio="
         crop = (f"{fit}increase:force_divisible_by=2,crop={w}:{h}:(iw-ow)/2:(ih-oh)/3,setsar=1")
@@ -199,21 +216,28 @@ def compose_scene(folder, image, avatar, audio, heartbeat, *, settings, title, i
         portrait_filter = f"{GREEN_KEY},{contain}" if cutout else crop
         interval = (f"gte(t,{gesture.start:.6f})*lt(t,{gesture.start + gesture.duration:.6f})" if gesture else "")
         enabled = f":enable='not({interval})'" if gesture else ""
+        portrait_source = f"[{presenter_input}:v]fps=25,"
+        if gesture:
+            gesture_input = next_input
+            next_input += 1
+            args += ["-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
+                     "-i", str(gesture.source)]
+            motion_source = f"[{gesture_input}:v]fps=25,"
+            if cutout and gesture.preserve_face:
+                layers.extend(blend_gesture_face(presenter_input, gesture_input, gesture))
+                portrait_source = "[talk_source]"
+                motion_source = "[face_matched]"
         layers += [
-            f"[{next_input}:v]fps=25,{portrait_filter}[portrait];"
+            f"{portrait_source}{portrait_filter}[portrait];"
             f"[{video}][portrait]overlay={x}:{y}:eof_action=repeat{enabled}[with_presenter]",
         ]
         video = "with_presenter"
-        next_input += 1
         if gesture:
-            args += ["-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
-                     "-i", str(gesture.source)]
             layers += [
-                f"[{next_input}:v]fps=25,{GREEN_KEY},{contain},setpts=PTS-STARTPTS+{gesture.start:.6f}/TB[motion];"
+                f"{motion_source}{GREEN_KEY},{contain},setpts=PTS-STARTPTS+{gesture.start:.6f}/TB[motion];"
                 f"[{video}][motion]overlay={x}:{y}:eof_action=repeat:enable='{interval}'[with_motion]",
             ]
             video = "with_motion"
-            next_input += 1
     args += ["-i", str(audio), "-filter_complex_threads", "1", "-filter_complex",
              ";".join([*layers, f"[{video}]format=yuv420p[video]"]), "-map", "[video]", "-map", f"{next_input}:a:0"]
     audio_filters = []

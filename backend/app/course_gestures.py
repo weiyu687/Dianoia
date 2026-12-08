@@ -18,6 +18,7 @@ class GestureSpan:
     source: Path
     start: float
     duration: float
+    preserve_face: bool = False
 
 
 def add_gesture_pause(output, lead, follow, milliseconds):

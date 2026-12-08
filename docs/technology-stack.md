@@ -188,6 +188,12 @@ WSL2 CUDA 包下载超时后，使用本机原生 Windows Python 3.12 和已有 
 
 EchoMimicV2 使用半身动作引导。课程安排生成动作时，所有讲师出镜页统一采用与动作片段相同的半身参考图，网页预览、SadTalker 口播和 FFmpeg 合成共用该取景。旧生成素材按原动作任务回填取景类型，缺少参考图时可用现有 OpenCV 取景程序补出。全身录制仍可使用同机位的全身绿幕动作。两种取景的素材分配到不同课程以保证连续视角。此次修正沿用现有运行环境和模型。[EchoMimicV2 论文](https://openaccess.thecvf.com/content/CVPR2025/papers/Meng_EchoMimicV2_Towards_Striking_Simplified_and_Semi-Body_Human_Animation_CVPR_2025_paper.pdf)
 
+### 2026-12-08｜讲师口播与手势的面部连续性
+
+同一段口播及手势停顿由 SadTalker 生成连续面部画面。匹配半身取景的手势素材使用相同尺寸的画面坐标，经 FFmpeg 局部融合。脸部和颈部在动作期间沿用口播轨道，肩部以下渐入手势，短时过渡缓和动作起止。沿用现有模型与绿幕抠图链路。手臂、手部与服装的生成效果由教师试看。[SadTalker 论文](https://openaccess.thecvf.com/content/CVPR2023/papers/Zhang_SadTalker_Learning_Realistic_3D_Motion_Coefficients_for_Stylized_Audio-Driven_Single_CVPR_2023_paper.pdf) · [FFmpeg 融合滤镜](https://ffmpeg.org/ffmpeg-filters.html#blend_002c-tblend)
+
+本机验证通过真实口播音频与点赞片段合成 1080p H.264/AAC 视频，并与使用同一条口播轨道的合成结果比较。动作区间三个采样帧的脸部区域 RGB 平均绝对差为 1.95 至 2.55，躯干区域为 8.68 至 11.79，通道范围为 0 至 255。
+
 ## 待验证和待选型
 
 - 资料向量检索的候选为 PostgreSQL + pgvector 与 Qwen3-Embedding。以真实中文课程样本比较证据召回、章节切分与引用页码后再确认。
