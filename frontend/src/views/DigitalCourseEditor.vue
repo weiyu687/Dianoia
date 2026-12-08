@@ -65,6 +65,13 @@ const scene = computed(() => studioAvailable.value ? studioPresets.value.layouts
 const pageNumber = computed(() => index.value + 1)
 const currentGesture = computed(() => project.value?.studio?.gestures?.[pageNumber.value])
 const gesturePreview = computed(() => availableGestures.value.find((clip) => clip.id === currentGesture.value?.gesture_id))
+const halfBodyClip = computed(() => Object.entries(project.value?.studio?.gestures || {})
+  .filter(([page]) => sceneKey(Number(page) - 1) !== 'focus')
+  .map(([, cue]) => availableGestures.value.find((clip) => clip.id === cue.gesture_id))
+  .find((clip) => clip?.half_body))
+const presenterImage = computed(() => halfBodyClip.value
+  ? '/api' + workspace + '/gestures/' + halfBodyClip.value.id + '/reference'
+  : preview(chosenAvatar.value?.id))
 const background = computed(() => project.value?.studio?.background)
 const animation = computed(() => project.value?.studio?.animations?.[pageNumber.value])
 const animationCue = computed(() => project.value?.studio?.animation_cues?.[pageNumber.value] ?? 0)
@@ -454,7 +461,7 @@ async function remove() {
                 :style="placement([presenterRect.x, presenterRect.y, presenterRect.width, presenterRect.height])"
                 @pointerdown="beginDrag($event)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"
                 @lostpointercapture="endDrag">
-                <img v-if="chosenAvatar" :src="preview(chosenAvatar.id)" :alt="chosenAvatar.name" draggable="false">
+                <img v-if="chosenAvatar" :src="presenterImage" :alt="chosenAvatar.name" draggable="false">
                 <button v-else class="button subtle" @click="materialKind = 'avatar'"><UserRound :size="18" /> 选择讲师</button>
                 <span v-if="editableLayers && !locked" class="digital-resize-handle" aria-hidden="true"
                   @pointerdown.stop="beginDrag($event, true)"></span>
@@ -527,11 +534,12 @@ async function remove() {
                   </div>
                 </div>
                 <small v-if="motionPresets.length && chosenAvatar && !chosenAvatar.cutout">使用透明形象可生成讲师动作。</small>
+                <small v-if="halfBodyClip">已安排半身动作，整课的讲师出镜页统一使用半身取景。</small>
                 <div class="digital-presenter-ranges">
                   <label>动作素材<select :value="currentGesture?.gesture_id || ''" :disabled="locked || !chosenAvatar"
                     @change="setGesture($event.target.value)">
                     <option value="">不插入动作</option>
-                    <option v-for="clip in availableGestures" :key="clip.id" :value="clip.id">{{ clip.name }}</option>
+                    <option v-for="clip in availableGestures" :key="clip.id" :value="clip.id">{{ clip.name }}{{ clip.half_body ? ' · 半身' : '' }}</option>
                   </select></label>
                   <label v-if="currentGesture">动作位置<select :value="currentGesture.after" :disabled="locked"
                     @change="setGesture(currentGesture.gesture_id, $event.target.value)">
@@ -625,6 +633,10 @@ async function remove() {
         <p class="muted">用于 {{ gestureForm.avatar }}。建议同一服装和机位，动作从自然站姿开始并回到原位。</p>
         <label>动作名称<input name="name" required maxlength="100" placeholder="例如：指向左侧课件"></label>
         <label>绿幕 MP4<input type="file" name="file" accept="video/mp4,.mp4" required></label>
+        <label v-if="chosenAvatar?.cutout">动作取景<select name="half_body">
+          <option value="false">与选择的讲师原图一致</option>
+          <option value="true">与 AI 动作半身取景一致</option>
+        </select></label>
         <p class="muted">支持 0.5 至 6 秒，最大 32 MB。只使用画面。</p>
         <label class="digital-consent"><input name="consent" type="checkbox" value="true" required>我有权使用这段动作素材。</label>
         <p v-if="gestureUploadError" class="error" role="alert">{{ gestureUploadError }}</p>

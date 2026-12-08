@@ -201,6 +201,13 @@ def echo_command():
     raise CourseMediaError("服务器尚未配置讲师动作生成")
 
 
+def prepare_echo_reference(source, destination, *, heartbeat=None):
+    run([*echo_command(), "--reference", str(source), "--reference-output", str(destination)],
+        timeout=30, heartbeat=heartbeat)
+    if not destination.is_file():
+        raise CourseMediaError("无法准备讲师动作的半身参考图")
+
+
 def sadtalker_command():
     root = Path(os.getenv("DIANOIA_SADTALKER_ROOT") or DATA_DIR / "tools" / "SadTalker").resolve()
     venv = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"

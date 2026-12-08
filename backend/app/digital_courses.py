@@ -4,6 +4,7 @@ import subprocess
 from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 from zipfile import BadZipFile
 
@@ -18,7 +19,7 @@ from .ai import generate
 from .auth import DB, Teacher, course_access
 from .course_gestures import script_sentences
 from .course_media import (
-    ROOT, CourseMediaError, echo_command, import_deck, normalize_avatar, normalize_voice,
+    ROOT, CourseMediaError, echo_command, import_deck, normalize_avatar, normalize_voice, prepare_echo_reference,
     preset_assets, sadtalker_command, save_upload, transparent_avatar, tts_command,
 )
 from .course_models import CourseAsset, CourseGesture, CourseJob, CourseVoiceFolder, CourseVoiceSample, DigitalCourse
@@ -129,8 +130,12 @@ def gesture_path(gesture_id):
     return ROOT / "gestures" / f"{gesture_id}.mp4"
 
 
+def gesture_reference_path(gesture_id):
+    return gesture_path(gesture_id).with_suffix(".png")
+
+
 def gesture_view(row):
-    return {key: getattr(row, key) for key in ("id", "avatar_id", "name", "duration_ms")}
+    return {key: getattr(row, key) for key in ("id", "avatar_id", "name", "duration_ms", "half_body")}
 
 
 def owned_gesture(db, user, gesture_id):
@@ -138,6 +143,11 @@ def owned_gesture(db, user, gesture_id):
     if not row or row.owner_id != user.id:
         raise HTTPException(404, "动作素材不存在")
     return row
+
+
+def check_gesture_framing(clips):
+    if len({clip.half_body for clip in clips}) > 1:
+        raise HTTPException(422, "同一课程的讲师动作请统一取景。请选择全身动作，或全部使用半身动作。")
 
 
 def folder_view(db, folder):
@@ -324,11 +334,18 @@ def list_gestures(db: DB, user: Teacher):
 
 @router.post("/gestures", status_code=201)
 def upload_gesture(db: DB, user: Teacher, avatar_id: str = Form(max_length=64),
-                   name: str = Form(max_length=100), consent: bool = Form(), file: UploadFile = File()):
+                   name: str = Form(max_length=100), consent: bool = Form(), file: UploadFile = File(),
+                   half_body: bool = Form(False)):
     if not consent or not name.strip():
         raise HTTPException(422, "请填写动作名称并确认已获使用授权")
-    asset_option(db, user, avatar_id, "avatar")
-    row = CourseGesture(id=identifier(), owner_id=user.id, avatar_id=avatar_id, name=name.strip())
+    avatar = asset_option(db, user, avatar_id, "avatar")
+    if half_body:
+        try:
+            if not transparent_avatar(avatar["path"]):
+                raise HTTPException(422, "半身动作需要绑定透明讲师形象")
+        except OSError as error:
+            raise HTTPException(422, "讲师形象文件不可用") from error
+    row = CourseGesture(id=identifier(), owner_id=user.id, avatar_id=avatar_id, name=name.strip(), half_body=half_body)
     path = gesture_path(row.id)
     temp = path.with_suffix(".upload")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -364,6 +381,24 @@ def preview_gesture(gesture_id: str, db: DB, user: Teacher):
     return FileResponse(path, media_type="video/mp4")
 
 
+@router.get("/gestures/{gesture_id}/reference")
+def preview_gesture_reference(gesture_id: str, db: DB, user: Teacher):
+    row = owned_gesture(db, user, gesture_id)
+    if not row.half_body:
+        raise HTTPException(404, "这个动作使用讲师的原图取景")
+    path = gesture_reference_path(row.id)
+    if path.is_file():
+        return FileResponse(path, media_type="image/png")
+    avatar = asset_option(db, user, row.avatar_id, "avatar")
+    try:
+        with TemporaryDirectory(prefix="dianoia-motion-framing-") as directory:
+            reference = Path(directory) / "reference.png"
+            prepare_echo_reference(avatar["path"], reference)
+            return Response(reference.read_bytes(), media_type="image/png")
+    except (CourseMediaError, OSError) as error:
+        raise HTTPException(503, "无法生成半身参考图，请检查讲师形象和推理环境") from error
+
+
 @router.delete("/gestures/{gesture_id}", status_code=204)
 def remove_gesture(gesture_id: str, db: DB, user: Teacher):
     row = owned_gesture(db, user, gesture_id)
@@ -373,8 +408,9 @@ def remove_gesture(gesture_id: str, db: DB, user: Teacher):
             raise HTTPException(409, "请先在数字课程中取消该动作，再删除素材")
     db.delete(row)
     db.commit()
-    with suppress(OSError):
-        gesture_path(row.id).unlink(missing_ok=True)
+    for path in (gesture_path(row.id), gesture_reference_path(row.id)):
+        with suppress(OSError):
+            path.unlink(missing_ok=True)
     return Response(status_code=204)
 
 
@@ -480,10 +516,15 @@ def suggest_gesture(project_id: str, page: int, db: DB, user: Teacher):
     settings = StudioSettings.model_validate(row.studio)
     if not sentences or not resolve_scene(settings, page - 1, len(row.slides))["avatar"]:
         raise HTTPException(422, "请为本页选择讲师出镜构图并填写讲稿")
-    gestures = list(db.scalars(select(CourseGesture).where(CourseGesture.owner_id == user.id,
-                    CourseGesture.avatar_id == row.avatar).order_by(CourseGesture.created_at.desc()).limit(24)))
+    other_clips = [owned_gesture(db, user, cue.gesture_id) for number, cue in settings.gestures.items()
+                   if number != page and resolve_scene(settings, number - 1, len(row.slides))["avatar"]]
+    check_gesture_framing(other_clips)
+    candidates = select(CourseGesture).where(CourseGesture.owner_id == user.id, CourseGesture.avatar_id == row.avatar)
+    if other_clips:
+        candidates = candidates.where(CourseGesture.half_body == other_clips[0].half_body)
+    gestures = list(db.scalars(candidates.order_by(CourseGesture.created_at.desc()).limit(24)))
     if not gestures:
-        raise HTTPException(422, "请为当前形象添加动作素材")
+        raise HTTPException(422, "请为当前形象添加符合课程取景的动作素材")
     prompt = {
         "sentences": [{"number": index, "text": text} for index, text in enumerate(sentences, 1)],
         "gestures": [gesture_view(gesture) for gesture in gestures],
@@ -524,12 +565,16 @@ def edit_project(project_id: str, data: CourseEdit, db: DB, user: Teacher):
                 or any(page > len(slides) for page in (*edited.presenter, *edited.animation_cues, *edited.gestures))):
             raise HTTPException(422, "分镜设置超过课件页数")
         studio = edited.model_copy(update={"background": studio.background, "animations": studio.animations})
+    visible_clips = []
     for page, cue in studio.gestures.items():
         clip = owned_gesture(db, user, cue.gesture_id)
         if clip.avatar_id != data.avatar:
             raise HTTPException(422, f"第 {page} 页的动作与所选形象不匹配")
         if cue.after > len(script_sentences(slides[page - 1]["script"])):
             raise HTTPException(422, f"第 {page} 页的讲稿已缩短，请重新选择动作位置")
+        if resolve_scene(studio, page - 1, len(slides))["avatar"]:
+            visible_clips.append(clip)
+    check_gesture_framing(visible_clips)
     update_project(db, row, data.revision, title=data.title.strip(), slides=slides,
                    avatar=data.avatar, voice=data.voice, studio=studio.model_dump(mode="json"), revision=data.revision + 1)
     db.commit()
@@ -684,6 +729,7 @@ def start_job(project_id: str, data: StartJob, db: DB, user: Teacher):
     ]
     spec = {"revision": data.revision}
     avatar = studio = None
+    half_body_reference = None
     gesture_clips = {}
     folder = job_path(row.id, identifier())
     if data.kind == "scripts":
@@ -700,17 +746,25 @@ def start_job(project_id: str, data: StartJob, db: DB, user: Teacher):
             raise HTTPException(422, "请选择音色并填写需要生成的口播稿")
         if data.kind in {"video", "preview"}:
             studio = StudioSettings.model_validate(row.studio)
-            presenter_pages = [index for index in page_indexes if resolve_scene(studio, index, len(row.slides))["avatar"]]
-            if presenter_pages:
+            course_presenters = [index for index in range(len(row.slides))
+                                 if resolve_scene(studio, index, len(row.slides))["avatar"]]
+            if any(index in course_presenters for index in page_indexes):
                 if not row.avatar:
                     raise HTTPException(422, "包含讲师出镜的页面需要选择讲师形象")
                 avatar = asset_option(db, user, row.avatar, "avatar")
-            for index in presenter_pages:
+            course_clips = {}
+            for index in course_presenters:
                 if cue := studio.gestures.get(index + 1):
                     clip = owned_gesture(db, user, cue.gesture_id)
                     if clip.avatar_id != row.avatar or cue.after > len(script_sentences(row.slides[index]["script"])):
                         raise HTTPException(422, f"第 {index + 1} 页的动作需要重新选择")
-                    gesture_clips[str(index + 1)] = gesture_view(clip)
+                    course_clips[index] = clip
+            check_gesture_framing(course_clips.values())
+            if avatar and any(clip.half_body for clip in course_clips.values()):
+                spec["half_body"] = True
+                half_body_reference = next((path for clip in course_clips.values()
+                                            if (path := gesture_reference_path(clip.id)).is_file()), None)
+            gesture_clips = {str(i + 1): gesture_view(course_clips[i]) for i in page_indexes if i in course_clips}
             spec.update(studio=studio.model_dump(mode="json"), title=row.title, total_pages=len(row.slides))
             if gesture_clips:
                 spec["gesture_clips"] = gesture_clips
@@ -730,6 +784,8 @@ def start_job(project_id: str, data: StartJob, db: DB, user: Teacher):
             folder.mkdir(parents=True)
             if avatar:
                 shutil.copyfile(avatar["path"], folder / "avatar.png")
+            if half_body_reference:
+                copy_snapshot(half_body_reference, folder / "avatar-half.png")
             if not spec["preset"]:
                 shutil.copyfile(voice["path"], folder / "voice.wav")
             for number, clip in gesture_clips.items():

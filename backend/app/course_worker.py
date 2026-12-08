@@ -16,14 +16,14 @@ from sqlalchemy.orm import Session
 from .ai import generate
 from .course_gestures import GestureSpan, add_gesture_pause, script_sentences
 from .course_media import (
-    CourseMediaError, audio_seconds, echo_command, executable, prepare_green_avatar, run, sadtalker_command,
+    CourseMediaError, audio_seconds, echo_command, executable, prepare_echo_reference, prepare_green_avatar, run, sadtalker_command,
     transparent_avatar, tts_command,
 )
 from .course_models import CourseAsset, CourseGesture, CourseJob, DigitalCourse
 from .course_studio import StudioSettings, compose_scene, resolve_scene
 from .db import engine
 from .migrate import initialize_database
-from .digital_courses import LEASE, gesture_path, job_path, project_path
+from .digital_courses import LEASE, gesture_path, gesture_reference_path, job_path, project_path
 from .models import now
 from .presentation_media import probe_media
 
@@ -220,6 +220,11 @@ def make_video(job_id, project_id, spec, *, preview=False):
         progress(job_id)
 
     portrait = folder / "avatar.png"
+    if spec.get("half_body"):
+        framed = folder / "avatar-half.png"
+        if not framed.is_file():
+            prepare_echo_reference(portrait, framed, heartbeat=heartbeat)
+        portrait = framed
     cutout = portrait.is_file() and transparent_avatar(portrait)
     if cutout:
         prepare_green_avatar(portrait, folder / "avatar-key-source.png")
@@ -270,8 +275,11 @@ def make_video(job_id, project_id, spec, *, preview=False):
 
 def make_gesture(folder, pose, heartbeat):
     clip = folder / "generated.mp4"
-    run([*echo_command(), "--reference", str(folder / "avatar.png"), "--pose", pose, "--output", str(clip)],
-        timeout=960, heartbeat=heartbeat)
+    reference = folder / "reference.png"
+    run([*echo_command(), "--reference", str(folder / "avatar.png"), "--pose", pose,
+         "--output", str(clip), "--reference-output", str(reference)], timeout=960, heartbeat=heartbeat)
+    if not reference.is_file():
+        raise CourseMediaError("无法取得动作匹配的半身参考图")
     duration, _, _ = probe_media(clip, "video")
     if not 500 <= duration <= 6000 or clip.stat().st_size > 32 * 1024 * 1024:
         raise CourseMediaError("生成的动作超过动作素材的时长或大小限制")
@@ -286,7 +294,7 @@ def make_gesture(folder, pose, heartbeat):
             green = sum(g > max(r, b) + 48 for r, g, b in pixels) / len(pixels)
         if not .05 <= green <= .95:
             raise CourseMediaError("生成的动作缺少可抠掉的绿幕或可见讲师，请换一张形象再试")
-    return clip, duration
+    return clip, reference, duration
 
 
 def process(job_id):
@@ -322,18 +330,21 @@ def process(job_id):
                 previous_video, project.video_id = project.video_id, job_id
             if generated:
                 project = db.get(DigitalCourse, project_id)
-                source, duration = generated
+                source, reference, duration = generated
                 if not spec["avatar"].startswith("lecturer-") and not db.get(CourseAsset, spec["avatar"]):
                     raise CourseMediaError("讲师形象已删除，请重新选择")
                 path = gesture_path(job_id)
+                reference_path = gesture_reference_path(job_id)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 db.add(CourseGesture(id=job_id, owner_id=project.owner_id, avatar_id=spec["avatar"],
-                                     name=spec["name"], duration_ms=duration))
-                source.replace(path)
+                                     name=spec["name"], duration_ms=duration, half_body=True))
                 try:
+                    source.replace(path)
+                    reference.replace(reference_path)
                     db.commit()
                 except Exception:
                     path.unlink(missing_ok=True)
+                    reference_path.unlink(missing_ok=True)
                     raise
             else:
                 db.commit()

@@ -184,6 +184,10 @@ EchoMimicV2 采用离线短片验证，参考照、口播和可信姿态序列�
 
 WSL2 CUDA 包下载超时后，使用本机原生 Windows Python 3.12 和已有 PyTorch 2.6.0、torchvision 0.21.0 与 CUDA 12.4 验收。动作运行环境单独安装 `requirements-echomimic.txt` 中的 Diffusers 0.31.0、OpenCV 4.10.0.84 等依赖。RTX 4070 SUPER 上真实教师任务生成 1 秒、768×768、24 fps 的点赞片段，耗时约 169 秒，整卡显存峰值 8660 MiB，桌面基线 917 MiB。生成任务复用课程队列和讲师素材权限，启用依赖 `DIANOIA_COURSE_ECHO_COMMAND`。其他预设与真人教师素材需要分别试看。
 
+### 2026-12-08｜数字课程统一讲师取景
+
+EchoMimicV2 使用半身动作引导。课程安排生成动作时，所有讲师出镜页统一采用与动作片段相同的半身参考图，网页预览、SadTalker 口播和 FFmpeg 合成共用该取景。旧生成素材按原动作任务回填取景类型，缺少参考图时可用现有 OpenCV 取景程序补出。全身录制仍可使用同机位的全身绿幕动作。两种取景的素材分配到不同课程以保证连续视角。此次修正沿用现有运行环境和模型。[EchoMimicV2 论文](https://openaccess.thecvf.com/content/CVPR2025/papers/Meng_EchoMimicV2_Towards_Striking_Simplified_and_Semi-Body_Human_Animation_CVPR_2025_paper.pdf)
+
 ## 待验证和待选型
 
 - 资料向量检索的候选为 PostgreSQL + pgvector 与 Qwen3-Embedding。以真实中文课程样本比较证据召回、章节切分与引用页码后再确认。

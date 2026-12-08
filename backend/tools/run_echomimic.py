@@ -27,21 +27,22 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", required=True, type=local_path)
     parser.add_argument("--weights", required=True, type=local_path)
-    parser.add_argument("--output", required=True, type=local_path)
+    parser.add_argument("--output", type=local_path)
     parser.add_argument("--reference", type=local_path)
+    parser.add_argument("--reference-output", type=local_path)
     parser.add_argument("--pose", choices=POSE_OFFSETS, default="01")
     parser.add_argument("--frames", type=int, choices=range(12, 73), default=24, metavar="12-72")
     parser.add_argument("--steps", type=int, choices=range(1, 31), default=6, metavar="1-30")
     parser.add_argument("--context-frames", type=int, choices=range(3, 13), default=4, metavar="3-12")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not args.output and not args.reference_output:
+        parser.error("Provide --output, --reference-output, or both")
+    if args.reference_output and not args.reference:
+        parser.error("--reference-output requires --reference")
+    return args
 
 
-def write_inputs(work, source, frames, demo):
-    if source is None:
-        return (demo / "refimag/natural_bk_openhand/0035.png",
-                demo / "audio/chinese/echomimicv2_woman.wav")
-    reference = work / "reference.png"
-    audio = work / "silence.wav"
+def frame_reference(source):
     import cv2
     import numpy as np
 
@@ -59,17 +60,25 @@ def write_inputs(work, source, frames, demo):
         left = x + width / 2 - side / 2
         top = y + height / 2 - side * .22
         portrait = portrait.crop(tuple(round(v) for v in (left, top, left + side, top + side)))
-        portrait = portrait.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
-        rgb = Image.new("RGB", (SIZE, SIZE), (0, 255, 0))
-        rgb.paste(portrait, (0, 0), portrait)
-        rgb.save(reference)
+        return portrait.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+
+
+def write_inputs(work, portrait, frames, demo):
+    if portrait is None:
+        return (demo / "refimag/natural_bk_openhand/0035.png",
+                demo / "audio/chinese/echomimicv2_woman.wav")
+    reference = work / "reference.png"
+    audio = work / "silence.wav"
+    rgb = Image.new("RGB", (SIZE, SIZE), (0, 255, 0))
+    rgb.paste(portrait, (0, 0), portrait)
+    rgb.save(reference)
     with wave.open(str(audio), "wb") as stream:
         stream.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
         stream.writeframes(bytes(2 * (round(frames * 16000 / FPS) + 1600)))
     return reference, audio
 
 
-def render(args):
+def render(args, portrait):
     import imageio_ffmpeg
 
     upstream, weights = args.upstream, args.weights
@@ -93,7 +102,7 @@ def render(args):
             ffmpeg = str(local_ffmpeg)
         ffmpeg_dir = str(Path(ffmpeg).parent)
         env.update(FFMPEG_BINARY=ffmpeg, FFMPEG_PATH=ffmpeg_dir, PATH=ffmpeg_dir + os.pathsep + env["PATH"])
-        reference, audio = write_inputs(work, args.reference, args.frames, demo)
+        reference, audio = write_inputs(work, portrait, args.frames, demo)
         pose = work / args.pose
         pose.mkdir()
         for offset in range(args.frames):
@@ -126,4 +135,9 @@ def render(args):
 
 
 if __name__ == "__main__":
-    render(arguments())
+    options = arguments()
+    framed = frame_reference(options.reference) if options.reference else None
+    if options.output:
+        render(options, framed)
+    if options.reference_output:
+        framed.save(options.reference_output, "PNG")
